@@ -141,7 +141,7 @@ export default function DeskRooms({
             <button className={BTN} type="button" onClick={() => setRoomCard(null)}>
               Done — I have written the PIN down
             </button>
-            <a className={BTN} href="/desk?tab=access">
+            <a className={BTN} href="/admin?section=operations&tab=access">
               Manage room access
             </a>
           </div>
@@ -152,7 +152,7 @@ export default function DeskRooms({
           <BedDouble size={16} className="text-[#f8c66b]" /> Room map
         </h2>
         <span className="text-[11px] text-white/50">
-          {map.length} rooms · {map.filter((r) => r.occupant).length} occupied ·{" "}
+          {map.length} rooms · {map.filter((r) => r.state === "occupied").length} occupied ·{" "}
           {map.filter((r) => r.state === "out_of_order").length} out of order
         </span>
         <div className="ml-auto flex flex-wrap gap-2">

@@ -30,15 +30,20 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { FormEvent, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AdminNavigation, AdminSection } from "@/components/admin/admin-navigation";
+import { AdminNavigation, AdminSection, isValidAdminSubsection } from "@/components/admin/admin-navigation";
 import ImageUploader from "@/components/ImageUploader";
 import SafeImage from "@/components/safe-image";
 import { SunriseLogo } from "@/components/sunrise-logo";
 import MealAlertSettings from "@/components/admin/meal-alert-settings";
-import { formatMalawi } from "@/lib/time";
+import DeskConsole from "@/components/desk/desk-console";
+import { AdminReports, type AdminReportType } from "@/components/admin/admin-reports";
+import { QuoteManagement, type QuoteInvoiceFilter, type QuoteStatusFilter } from "@/components/admin/quote-management";
+import { formatMalawi, MALAWI_TZ, malawiDatePart } from "@/lib/time";
+import { DESK_TABS, type DeskTab } from "@/lib/desk-navigation";
+import { adminFetch as fetch } from "@/lib/admin-action-client";
 
 type BookingItem = {
   id: string;
@@ -74,6 +79,7 @@ type BookingItem = {
   invoiceSentAt: string | null;
   amountPaid: number;
   createdAt: string;
+  bookingSource?: string;
 };
 
 type BookingEvent = { id: string; action: string; note: string | null; actor: string; actorId: string | null; actorName: string | null; actorEmail: string | null; actorRole: string | null; createdAt: string };
@@ -84,6 +90,7 @@ type InvoiceItem = {
   bookingRef: string;
   guestName: string;
   guestEmail: string | null;
+  guestPhone: string | null;
   roomType: string;
   checkIn: string;
   checkOut: string;
@@ -92,33 +99,74 @@ type InvoiceItem = {
   balanceDue: number;
   status: string;
   sentAt: string | null;
+  issuedAt: string;
   createdAt: string;
 };
 
 type PostItem = { id: string; title: string; category: string; day: string | null; date: string | null; time: string | null; detail: string; priceTag: string | null; bookingAddonPrice: number | null; imageUrl: string | null; isActive: boolean };
 type MenuAdminItem = { id: string; name: string; category: string; description: string; price: number; imageUrl: string; isAvailable: boolean; isSpecial: boolean; mealPeriod: string | null; prepTimeMins: number };
 type GalleryItem = { id: string; title: string; category: string; imageUrl: string; altText: string; caption: string | null; displayOrder: number };
-type RoomAdminItem = { id: string; name: string; rate: number; weekendPrice?: number; totalInventory: number; isActive: boolean; images: string | string[] };
+type RoomAdminItem = {
+  id: string;
+  name: string;
+  description?: string;
+  rate: number;
+  weekendPrice?: number;
+  totalInventory: number;
+  bed?: string;
+  sleeps?: string;
+  size?: string;
+  badge?: string | null;
+  features?: string | string[];
+  isActive: boolean;
+  images: string | string[];
+};
 type AuditEntry = { id: string; action: string; entity: string; entityId: string | null; reference: string | null; summary: string | null; actor: string; actorLabel: string | null; ip: string | null; createdAt: string };
 
 const STATUSES = ["pending", "awaiting_payment", "confirmed", "checked_in", "checked_out", "cancelled"];
+const DEFAULT_SUBSECTION: Partial<Record<AdminSection, string>> = {
+  bookings: "all",
+  invoices: "all",
+  quotes: "all",
+  reports: "overview",
+  gallery: "all",
+  posts: "all",
+  menu: "items",
+  rooms: "all",
+};
+const QUOTE_STATUS_FILTERS: readonly QuoteStatusFilter[] = ["all", "requested", "quoted", "accepted", "declined"];
+const DESK_TAB_SECTION: Record<DeskTab, AdminSection> = {
+  today: "operations",
+  rooms: "rooms",
+  access: "rooms",
+  tasks: "rooms",
+  money: "invoices",
+  menu: "menu",
+  guests: "bookings",
+  orders: "operations",
+  issues: "operations",
+  reviews: "operations",
+};
 const money = (v: number) => `MWK ${Math.round(v).toLocaleString("en-US")}`;
-const roomImageUrls = (images: RoomAdminItem["images"]): string[] => {
-  if (Array.isArray(images)) return images.filter((image): image is string => typeof image === "string" && image.length > 0);
+const roomStringList = (value: string | string[] | undefined, label: string): string[] => {
+  if (Array.isArray(value)) return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+  if (typeof value !== "string" || value.trim().length === 0) return [];
   try {
-    const parsed: unknown = JSON.parse(images);
-    return Array.isArray(parsed) ? parsed.filter((image): image is string => typeof image === "string" && image.length > 0) : [];
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : [];
   } catch (error) {
-    console.error("Room images are not valid JSON.", error);
+    console.error(`Room ${label} are not valid JSON.`, error);
     return [];
   }
 };
+const roomImageUrls = (images: RoomAdminItem["images"]): string[] => roomStringList(images, "images");
 // All timestamps are stored as UTC instants (timestamptz) and displayed in
 // Africa/Blantyre (Malawi, UTC+2) so records are accurate everywhere.
 const when = (iso: string | Date | null | undefined) => `${formatMalawi(iso, { withYear: true })} CAT`;
 
 const EVENT_LABEL: Record<string, string> = {
   created: "Booking request received",
+  walk_in_created: "Walk-in booking recorded",
   status_changed: "Status updated",
   room_assigned: "Room assigned",
   payment_recorded: "Payment recorded",
@@ -129,7 +177,16 @@ const EVENT_LABEL: Record<string, string> = {
 
 export default function AdminPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<"overview" | "bookings" | "invoices" | "gallery" | "posts" | "menu" | "audit" | "staff" | "rooms" | "reports">("overview");
+  const [tab, setTab] = useState<"overview" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "audit" | "staff" | "rooms" | "reports">("overview");
+  const [operationsTab, setOperationsTab] = useState<DeskTab>("today");
+  const [activeSubsection, setActiveSubsection] = useState("");
+  const [quoteStatusFilter, setQuoteStatusFilter] = useState<QuoteStatusFilter>("all");
+  const [quoteInvoiceFilter, setQuoteInvoiceFilter] = useState<QuoteInvoiceFilter>("all");
+  const [reportType, setReportType] = useState<AdminReportType>("overview");
+  const [postFilter, setPostFilter] = useState("all");
+  const [roomFilter, setRoomFilter] = useState("all");
+  const [roomSearch, setRoomSearch] = useState("");
+  const [roomSort, setRoomSort] = useState<"default" | "name" | "rate-low" | "rate-high" | "inventory">("default");
   const [busy, setBusy] = useState(false);
   const [emailTesting, setEmailTesting] = useState(false);
   const [toast, setToast] = useState("");
@@ -162,6 +219,7 @@ export default function AdminPage() {
   const [roomEditForm, setRoomEditForm] = useState({ rate: "", weekendPrice: "", totalInventory: "" });
   const [roomEditImages, setRoomEditImages] = useState<string[]>([]);
   const [roomBusy, setRoomBusy] = useState(false);
+  const [roomActionBusy, setRoomActionBusy] = useState(false);
 
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -169,6 +227,10 @@ export default function AdminPage() {
   const [invoiceQuery, setInvoiceQuery] = useState("");
   const [invoiceStatus, setInvoiceStatus] = useState("all");
   const [invoiceSort, setInvoiceSort] = useState<"recent" | "oldest" | "amount">("recent");
+  const [invoiceMonth, setInvoiceMonth] = useState("");
+  const [invoiceDay, setInvoiceDay] = useState("");
+  const [invoiceDateDrafts, setInvoiceDateDrafts] = useState<Record<string, string>>({});
+  const [invoiceDateBusy, setInvoiceDateBusy] = useState("");
 
   const [selected, setSelected] = useState<BookingItem | null>(null);
   const [events, setEvents] = useState<BookingEvent[]>([]);
@@ -177,6 +239,19 @@ export default function AdminPage() {
   const [noteInput, setNoteInput] = useState("");
   const [emailInput, setEmailInput] = useState("");
   const [emailState, setEmailState] = useState<{ tone: "ok" | "warn" | "err"; text: string } | null>(null);
+  const [showWalkIn, setShowWalkIn] = useState(false);
+  const [walkInForm, setWalkInForm] = useState({
+    roomTypeId: "",
+    checkIn: "",
+    checkOut: "",
+    guestName: "",
+    phone: "",
+    email: "",
+    adults: "1",
+    children: "0",
+    arrival: "",
+    requests: "",
+  });
 
   const [showAddImage, setShowAddImage] = useState(false);
   const [editingImage, setEditingImage] = useState<GalleryItem | null>(null);
@@ -224,24 +299,94 @@ export default function AdminPage() {
   const isManager = isMotelManager || isRestaurantManager;
   const canViewUsers = isAdmin || sessionUser?.role === "motel_manager" || sessionUser?.role === "restaurant_manager";
 
+  const applySubsection = useCallback((section: AdminSection, subsection: string) => {
+    const selected = isValidAdminSubsection(section, subsection, isAdmin)
+      ? subsection
+      : DEFAULT_SUBSECTION[section] ?? "";
+    setActiveSubsection(selected);
+    if (section === "bookings") setStatusFilter(selected === "all" ? "all" : selected);
+    if (section === "invoices") setInvoiceStatus(selected === "all" ? "all" : selected);
+    if (section === "quotes") {
+      if (selected === "invoice-needed" || selected === "invoice-issued") {
+        setQuoteStatusFilter("all");
+        setQuoteInvoiceFilter(selected);
+      } else {
+        setQuoteStatusFilter(QUOTE_STATUS_FILTERS.includes(selected as QuoteStatusFilter) ? selected as QuoteStatusFilter : "all");
+        setQuoteInvoiceFilter("all");
+      }
+    }
+    if (section === "reports" && ["overview", "bookings", "expenses", "customer-balances", "mra-vat", "user-activity", "night-audit"].includes(selected)) {
+      setReportType(selected as AdminReportType);
+    }
+    if (section === "gallery") setGalleryCategory(selected === "all" ? "all" : selected);
+    if (section === "posts") setPostFilter(selected);
+    if (section === "menu") setMenuView(selected === "alerts" && isAdmin ? "alerts" : "items");
+    if (section === "rooms") setRoomFilter(selected);
+  }, [isAdmin]);
+
   useEffect(() => {
     const syncSection = () => {
-      const requestedSection = new URLSearchParams(window.location.search).get("section");
-      const validSections: AdminSection[] = ["overview", "bookings", "invoices", "gallery", "posts", "menu", "rooms", "reports"];
+      const params = new URLSearchParams(window.location.search);
+      const requestedSection = params.get("section");
+      const requestedOperationsTab = params.get("tab");
+      const requestedSubsection = params.get("sub");
+      const validSections: AdminSection[] = ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports"];
       if (requestedSection && validSections.includes(requestedSection as AdminSection)) {
         setTab(requestedSection as AdminSection);
+        if (requestedSection === "operations") {
+          const validDeskTab = DESK_TABS.find((item) => item.id === requestedOperationsTab)?.id ?? "today";
+          setOperationsTab(validDeskTab);
+          setActiveSubsection(`desk:${validDeskTab}`);
+        } else {
+          const section = requestedSection as AdminSection;
+          applySubsection(section, requestedSubsection ?? DEFAULT_SUBSECTION[section] ?? "");
+        }
       }
     };
     syncSection();
     window.addEventListener("popstate", syncSection);
     return () => window.removeEventListener("popstate", syncSection);
-  }, []);
+  }, [applySubsection]);
 
   const selectTab = (nextTab: typeof tab) => {
     setTab(nextTab);
+    if (nextTab === "operations") {
+      setOperationsTab("today");
+      setActiveSubsection("desk:today");
+    } else if (nextTab in DEFAULT_SUBSECTION) {
+      applySubsection(nextTab as AdminSection, DEFAULT_SUBSECTION[nextTab as AdminSection] ?? "");
+    } else {
+      setActiveSubsection("");
+    }
     const url = new URL(window.location.href);
     url.searchParams.set("section", nextTab);
-    window.history.replaceState(null, "", url);
+    if (nextTab === "operations") url.searchParams.set("tab", "today");
+    else {
+      url.searchParams.delete("tab");
+      url.searchParams.delete("sub");
+    }
+    window.history.pushState({ section: nextTab }, "", url);
+  };
+
+  const selectOperationsTab = (nextTab: DeskTab) => {
+    setOperationsTab(nextTab);
+    setTab("operations");
+    setActiveSubsection(`desk:${nextTab}`);
+    const url = new URL(window.location.href);
+    url.searchParams.set("section", "operations");
+    url.searchParams.set("tab", nextTab);
+    url.searchParams.delete("sub");
+    window.history.pushState({ section: "operations", tab: nextTab }, "", url);
+  };
+
+  const selectAdminSubsection = (section: AdminSection, subsection: string) => {
+    setTab(section);
+    applySubsection(section, subsection);
+    const url = new URL(window.location.href);
+    url.searchParams.set("section", section);
+    url.searchParams.set("sub", subsection);
+    url.searchParams.delete("tab");
+    window.history.pushState({ section, subsection }, "", url);
   };
 
   const notify = (text: string) => {
@@ -332,6 +477,48 @@ export default function AdminPage() {
     const data = await res.json();
     notify(res.ok ? `Reminders sent: ${data.reminded ?? 0}, escalated: ${data.escalated ?? 0}.` : (data.error || "Reminder run failed"));
     loadDashboard();
+  };
+
+  const openWalkInForm = () => {
+    setWalkInForm({
+      roomTypeId: roomsList.find((room) => room.isActive)?.id ?? "",
+      checkIn: "",
+      checkOut: "",
+      guestName: "",
+      phone: "",
+      email: "",
+      adults: "1",
+      children: "0",
+      arrival: "",
+      requests: "",
+    });
+    setShowWalkIn(true);
+  };
+
+  const createWalkIn = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    try {
+      const response = await fetch("/api/bookings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...walkInForm,
+          adults: Number(walkInForm.adults),
+          children: Number(walkInForm.children),
+          source: "walk_in",
+        }),
+      });
+      const data = (await response.json()) as { error?: string; booking?: { reference: string; bookingNumber?: string | null } };
+      if (!response.ok || !data.booking) throw new Error(data.error || "Could not record the walk-in booking.");
+      setShowWalkIn(false);
+      notify(`Walk-in booking ${data.booking.bookingNumber ?? data.booking.reference} confirmed. Assign a room and record payment in Operations if needed.`);
+      await loadAll();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not record the walk-in booking.");
+    } finally {
+      setBusy(false);
+    }
   };
 
   const loadAudit = async () => {
@@ -486,8 +673,7 @@ export default function AdminPage() {
   const approveBooking = async (b: BookingItem, action: "approve" | "confirm" | "cancel" | "follow_up") => {
     const followNote = action === "follow_up" ? prompt(`Follow-up note for ${b.reference} (guest will be emailed):`, "Please confirm if you are continuing with this booking.") : "";
     if (action === "follow_up" && followNote === null) return;
-    if (action === "cancel" && !confirm(`Cancel booking ${b.reference} for ${b.guestName}? The guest will be emailed.`)) return;
-    const res = await fetch("/api/admin/bookings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.id, action, ...(action === "follow_up" ? { followUpNote: followNote || "" } : {}) }) });
+    const res = await fetch("/api/admin/bookings", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: b.id, action, reference: b.reference, guestName: b.guestName, ...(action === "follow_up" ? { followUpNote: followNote || "" } : {}) }) });
     const data = await res.json();
     if (!res.ok && !data.booking) { notify(data.error || "Update failed"); return; }
     notify(action === "cancel" ? `Booking ${b.reference} cancelled.` : action === "follow_up" ? `Follow-up sent for ${b.reference}.` : `Booking ${b.reference} ${action === "approve" ? "approved" : "confirmed"}.`);
@@ -513,6 +699,29 @@ export default function AdminPage() {
     if (res.ok && data.sent) setEmailState({ tone: "ok", text: data.message });
     else setEmailState({ tone: res.status === 202 ? "warn" : "err", text: data.message || data.error || "Email failed" });
     await refreshSelected(b.id);
+  };
+
+  const saveInvoiceIssueDate = async (invoice: InvoiceItem) => {
+    const currentIssueDate = malawiDatePart(new Date(invoice.issuedAt));
+    const issueDate = invoiceDateDrafts[invoice.id] ?? currentIssueDate;
+    if (issueDate === currentIssueDate) return;
+    setInvoiceDateBusy(invoice.id);
+    try {
+      const res = await fetch("/api/admin/invoices", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: invoice.id, issueDate }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Could not update invoice issue date.");
+      setInvoices((items) => items.map((item) => item.id === invoice.id ? { ...item, issuedAt: data.invoice.issuedAt } : item));
+      setInvoiceDateDrafts((drafts) => { const next = { ...drafts }; delete next[invoice.id]; return next; });
+      notify(`Issue date updated for ${invoice.invoiceNumber}.`);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not update invoice issue date.");
+    } finally {
+      setInvoiceDateBusy("");
+    }
   };
 
   const deleteBooking = async (b: BookingItem) => {
@@ -857,14 +1066,14 @@ export default function AdminPage() {
         }),
       });
       const data = await res.json();
-      if (!res.ok || !data.room) throw new Error(data.error || "Could not add room.");
+      if (!res.ok || !data.room) throw new Error(data.error || "Could not add room type.");
       setRoomForm({ id: "", name: "", rate: "", totalInventory: "3", weekendPrice: "", extraBedPrice: "", cleaningFee: "", taxPercent: "17.5", minNights: "1", weeklyDiscountPercent: "", monthlyDiscountPercent: "" });
       setRoomImages([]);
       setShowAddRoom(false);
       notify(`Room added: ${data.room.name}.`);
       loadAll();
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not add room.");
+      notify(error instanceof Error ? error.message : "Could not add room type.");
     } finally {
       setRoomBusy(false);
     }
@@ -904,30 +1113,59 @@ export default function AdminPage() {
         }),
       });
       const data = await response.json();
-      if (!response.ok || !data.room) throw new Error(data.error || "Could not update room.");
+      if (!response.ok || !data.room) throw new Error(data.error || "Could not update room type.");
       setRoomsList((rooms) => rooms.map((room) => room.id === data.room.id ? data.room : room));
       setEditingRoom(null);
       notify(`${data.room.name} updated.`);
       router.refresh();
     } catch (error) {
-      notify(error instanceof Error ? error.message : "Could not update room.");
+      notify(error instanceof Error ? error.message : "Could not update room type.");
     } finally {
       setRoomBusy(false);
     }
   };
 
   const toggleRoom = async (id: string, isActive: boolean) => {
-    const res = await fetch("/api/admin/rooms", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, isActive }) });
-    if (!res.ok) notify("Update failed");
-    loadAll();
+    setRoomActionBusy(true);
+    try {
+      const response = await fetch("/api/admin/rooms", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id, isActive }),
+      });
+      const data: { room?: RoomAdminItem; error?: string } = await response.json();
+      const updatedRoom = data.room;
+      if (!response.ok || !updatedRoom) throw new Error(data.error || "Could not update this room type.");
+      setRoomsList((rooms) => rooms.map((room) => room.id === updatedRoom.id ? updatedRoom : room));
+      notify(`${updatedRoom.name} ${isActive ? "is now visible to guests." : "is now hidden from guests."}`);
+      router.refresh();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not update this room type.");
+    } finally {
+      setRoomActionBusy(false);
+    }
   };
 
-  const removeRoom = async (id: string) => {
-    if (!confirm(`Remove room/service ${id}? Rooms with live bookings are hidden instead of deleted.`)) return;
-    const res = await fetch(`/api/admin/rooms?id=${id}`, { method: "DELETE" });
-    const data = await res.json();
-    notify(res.ok ? (data.deactivated ? "Room hidden (live bookings exist)." : "Room removed.") : (data.error || "Remove failed"));
-    loadAll();
+  const removeRoom = async (room: RoomAdminItem) => {
+    if (!confirm(`Remove the "${room.name}" room type? If it has bookings, the system will hide it instead of deleting it.`)) return;
+    setRoomActionBusy(true);
+    try {
+      const response = await fetch(`/api/admin/rooms?id=${encodeURIComponent(room.id)}`, { method: "DELETE" });
+      const data: { deactivated?: boolean; error?: string } = await response.json();
+      if (!response.ok) throw new Error(data.error || "Could not remove this room type.");
+      if (data.deactivated) {
+        setRoomsList((rooms) => rooms.map((current) => current.id === room.id ? { ...current, isActive: false } : current));
+        notify(`${room.name} was hidden because bookings still reference it.`);
+      } else {
+        setRoomsList((rooms) => rooms.filter((current) => current.id !== room.id));
+        notify(`${room.name} was removed.`);
+      }
+      router.refresh();
+    } catch (error) {
+      notify(error instanceof Error ? error.message : "Could not remove this room type.");
+    } finally {
+      setRoomActionBusy(false);
+    }
   };
 
   const filtered = useMemo(() => {
@@ -948,16 +1186,118 @@ export default function AdminPage() {
     const search = invoiceQuery.trim().toLowerCase();
     const matches = invoices.filter((invoice) => {
       if (invoiceStatus !== "all" && invoice.status.toLowerCase() !== invoiceStatus) return false;
+      const issueDate = malawiDatePart(new Date(invoice.issuedAt));
+      if (invoiceMonth && !issueDate.startsWith(invoiceMonth)) return false;
+      if (invoiceDay && issueDate !== invoiceDay) return false;
       if (!search) return true;
-      return [invoice.invoiceNumber, invoice.bookingRef, invoice.guestName, invoice.guestEmail ?? "", invoice.roomType]
+      return [invoice.invoiceNumber, invoice.bookingRef, invoice.guestName, invoice.guestEmail ?? "", invoice.guestPhone ?? "", invoice.roomType]
         .some((value) => value.toLowerCase().includes(search));
     });
     return matches.sort((left, right) => {
       if (invoiceSort === "amount") return right.totalAmount - left.totalAmount;
-      const dateOrder = Date.parse(left.createdAt) - Date.parse(right.createdAt);
+      const dateOrder = Date.parse(left.issuedAt) - Date.parse(right.issuedAt);
       return invoiceSort === "oldest" ? dateOrder : -dateOrder;
     });
-  }, [invoices, invoiceQuery, invoiceStatus, invoiceSort]);
+  }, [invoices, invoiceQuery, invoiceStatus, invoiceSort, invoiceMonth, invoiceDay]);
+
+  const invoiceGuestFolders = useMemo(() => {
+    const guests = new Map<string, InvoiceItem[]>();
+    for (const invoice of filteredInvoices) {
+      const phoneDigits = (invoice.guestPhone ?? "").replace(/\D/g, "");
+      const email = invoice.guestEmail?.trim().toLowerCase() ?? "";
+      const key = phoneDigits ? `phone:${phoneDigits}` : email ? `email:${email}` : `invoice:${invoice.id}`;
+      const existingGuest = guests.get(key);
+      if (existingGuest) existingGuest.push(invoice);
+      else guests.set(key, [invoice]);
+    }
+
+    return Array.from(guests, ([key, guestInvoices]) => {
+      const byMonth = new Map<string, Map<string, InvoiceItem[]>>();
+      for (const invoice of guestInvoices) {
+        const issueDate = malawiDatePart(new Date(invoice.issuedAt));
+        const month = issueDate.slice(0, 7);
+        const days = byMonth.get(month) ?? new Map<string, InvoiceItem[]>();
+        const dayInvoices = days.get(issueDate);
+        if (dayInvoices) dayInvoices.push(invoice);
+        else days.set(issueDate, [invoice]);
+        byMonth.set(month, days);
+      }
+
+      const months = Array.from(byMonth, ([month, days]) => ({
+        key: month,
+        label: new Intl.DateTimeFormat("en", {
+          month: "long",
+          year: "numeric",
+          timeZone: MALAWI_TZ,
+        }).format(new Date(`${month}-01T12:00:00.000Z`)),
+        days: Array.from(days, ([date, dayInvoices]) => ({
+          date,
+          invoices: dayInvoices,
+        })).sort((left, right) => invoiceSort === "oldest"
+          ? left.date.localeCompare(right.date)
+          : right.date.localeCompare(left.date)),
+      })).sort((left, right) => invoiceSort === "oldest"
+        ? left.key.localeCompare(right.key)
+        : right.key.localeCompare(left.key));
+
+      const mostRecentInvoice = [...guestInvoices].sort((left, right) =>
+        Date.parse(right.issuedAt) - Date.parse(left.issuedAt),
+      )[0];
+      const phone = guestInvoices.find((invoice) => invoice.guestPhone?.trim())?.guestPhone?.trim() ?? "";
+      const guestEmail = guestInvoices.find((invoice) => invoice.guestEmail?.trim())?.guestEmail?.trim() ?? "";
+      const latestIssue = Math.max(...guestInvoices.map((invoice) => Date.parse(invoice.issuedAt)));
+
+      return {
+        key,
+        name: mostRecentInvoice.guestName,
+        phone,
+        email: guestEmail,
+        invoices: guestInvoices,
+        months,
+        totalAmount: guestInvoices.reduce((sum, invoice) => sum + invoice.totalAmount, 0),
+        amountPaid: guestInvoices.reduce((sum, invoice) => sum + invoice.amountPaid, 0),
+        balanceDue: guestInvoices.reduce((sum, invoice) => sum + invoice.balanceDue, 0),
+        latestIssue,
+      };
+    }).sort((left, right) => {
+      if (invoiceSort === "amount") return right.totalAmount - left.totalAmount;
+      return invoiceSort === "oldest" ? left.latestIssue - right.latestIssue : right.latestIssue - left.latestIssue;
+    });
+  }, [filteredInvoices, invoiceSort]);
+
+  const filteredPosts = useMemo(() => posts.filter((item) => {
+    if (postFilter === "live") return item.isActive;
+    if (postFilter === "paused") return !item.isActive;
+    if (postFilter.startsWith("category:")) return item.category === postFilter.slice("category:".length);
+    return true;
+  }), [posts, postFilter]);
+
+  const filteredRooms = useMemo(() => {
+    const search = roomSearch.trim().toLocaleLowerCase();
+    const matches = roomsList.filter((room) => {
+      if (roomFilter === "active" && !room.isActive) return false;
+      if (roomFilter === "hidden" && room.isActive) return false;
+      if (!search) return true;
+      return [room.id, room.name, room.description ?? "", room.bed ?? "", room.sleeps ?? "", room.size ?? "", ...roomStringList(room.features, "features")]
+        .some((value) => value.toLocaleLowerCase().includes(search));
+    });
+    return matches.sort((left, right) => {
+      if (roomSort === "name") return left.name.localeCompare(right.name);
+      if (roomSort === "rate-low") return left.rate - right.rate;
+      if (roomSort === "rate-high") return right.rate - left.rate;
+      if (roomSort === "inventory") return right.totalInventory - left.totalInventory;
+      return 0;
+    });
+  }, [roomsList, roomFilter, roomSearch, roomSort]);
+  const roomInventorySummary = useMemo(() => {
+    const visibleTypes = roomsList.filter((room) => room.isActive).length;
+    return {
+      types: roomsList.length,
+      rooms: roomsList.reduce((total, room) => total + Math.max(0, room.totalInventory), 0),
+      visibleTypes,
+      hiddenTypes: roomsList.length - visibleTypes,
+    };
+  }, [roomsList]);
 
   const filteredGallery = useMemo(() => {
     const search = galleryQuery.trim().toLocaleLowerCase();
@@ -1034,9 +1374,11 @@ export default function AdminPage() {
       </fieldset>
     );
   };
-  const activeNavigationSection: AdminSection = ["overview", "bookings", "invoices", "gallery", "posts", "menu", "rooms", "reports"].includes(tab as AdminSection)
-    ? (tab as AdminSection)
-    : "overview";
+  const activeNavigationSection: AdminSection = tab === "operations"
+    ? DESK_TAB_SECTION[operationsTab]
+    : ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports"].includes(tab as AdminSection)
+      ? (tab as AdminSection)
+      : "overview";
 
   return (
     <div className="admin-portal">
@@ -1047,18 +1389,12 @@ export default function AdminPage() {
             <SunriseLogo size="small" animated={false} theme="dark" showTagline={false} />
             <div className="admin-title">
               <span className="admin-badge">MANAGER PORTAL</span>
-              <small>Front desk · bookings · invoices · pictures · posts</small>
+              <small>Operations · bookings · invoices · pictures · posts</small>
             </div>
           </div>
         </div>
         <div className="admin-header-actions">
-          {/* `/desk` is the console the front desk actually works the day from — ten
-              tabs, the room map, the order board, the money. It linked OUT to this
-              legacy portal, but nothing linked IN to it, so the only way to reach it
-              was to type the URL. This is that missing inbound link (§2.6: the
-              manager portal is a text link and never competes with Check
-              availability — it sits beside the header actions, not in the nav). */}
-          <a className="admin-btn" href="/desk"><LayoutDashboard size={15} /> Front desk console</a>
+          <button className="admin-btn" onClick={() => selectTab("operations")}><LayoutDashboard size={15} /> Operations</button>
           <button className="admin-btn admin-btn-refresh" onClick={loadAll}>{busy ? <Loader2 size={15} className="spin" /> : <RefreshCw size={15} />} Refresh</button>
           {authed && isAdmin && <button className="admin-btn" onClick={testEmail} disabled={emailTesting}>{emailTesting ? <Loader2 size={15} className="spin" /> : <Mail size={15} />} Test email</button>}
           {authed && <button className="admin-btn" onClick={logout}><Key size={15} /> Lock</button>}
@@ -1083,7 +1419,7 @@ export default function AdminPage() {
             <div className="modal-head">
               <span className="eyebrow"><span className="eyebrow-line" /> MANAGER PORTAL</span>
               <h2>Manager sign-in</h2>
-              <p className="modal-sub">Staff only. Guests never need a login — they track with reference + phone.</p>
+              <p className="modal-sub">Administrators and managers only. Guests never need a login — they track with reference + phone.</p>
             </div>
             <form onSubmit={submitLogin} className="admin-modal-form">
               <label><span>Invitation email</span>
@@ -1115,9 +1451,22 @@ export default function AdminPage() {
           canViewUsers={canViewUsers}
           isRestaurantManager={isRestaurantManager}
           isMotelManager={isMotelManager}
+          isAdmin={isAdmin}
+          operationsTab={operationsTab}
+          onOperationsTabChange={selectOperationsTab}
+          activeSubsection={tab === "operations" ? `desk:${operationsTab}` : activeSubsection}
+          onSubsectionChange={selectAdminSubsection}
         />
 
         <main className="admin-main-panel">
+      {tab === "operations" && authed && (
+        <DeskConsole
+          key={sessionUser?.id ?? "manager"}
+          embedded
+          activeTab={operationsTab}
+          onTabChange={selectOperationsTab}
+        />
+      )}
       {tab === "overview" && (
       <>
       <section className="admin-dashboard-intro" aria-labelledby="admin-dashboard-heading">
@@ -1171,12 +1520,12 @@ export default function AdminPage() {
           <span className="admin-action-total">Current records · refresh to update</span>
         </div>
         <div className="admin-action-grid">
-          <button className="admin-action-card admin-action-card-warm" type="button" onClick={() => { selectTab("bookings"); setStatusFilter("pending"); }}>
+          <button className="admin-action-card admin-action-card-warm" type="button" onClick={() => selectAdminSubsection("bookings", "pending")}>
             <span className="admin-action-icon"><Clock size={18} /></span>
             <span className="admin-action-copy"><strong>Review requests</strong><small>{reminders?.reminderDue.length ? `${reminders.reminderDue.length} waiting beyond the follow-up window` : "Pending guest bookings"}</small></span>
             <span className="admin-action-count">{stats.pending}</span>
           </button>
-          <a className="admin-action-card admin-action-card-green" href="/desk?tab=money">
+          <a className="admin-action-card admin-action-card-green" href="/admin?section=operations&tab=money">
             <span className="admin-action-icon"><CreditCard size={18} /></span>
             <span className="admin-action-copy"><strong>Payments &amp; folios</strong><small>{stats.awaiting ? "Bookings still awaiting payment" : "Open the room-bill workspace"}</small></span>
             <span className="admin-action-count">{stats.awaiting}</span>
@@ -1211,7 +1560,11 @@ export default function AdminPage() {
           {tab === "bookings" && (
         <section className="admin-content-section">
           <div className="section-toolbar admin-bookings-toolbar">
-            <div className="toolbar-info"><h2>Bookings</h2><p>Guest requests and stay progress.</p></div>
+            <div className="toolbar-info">
+              <h2>Bookings</h2>
+              <p>Guest requests, reception walk-ins and stay progress.</p>
+              {isMotelManager && <button type="button" className="admin-btn admin-btn-primary mt-3" onClick={openWalkInForm}><Plus size={15} /> Record walk-in booking</button>}
+            </div>
             <div className="admin-bookings-toolbar-meta">
               <span>{filtered.length} shown · {bookingsList.length} total</span>
               <label className="admin-booking-sort"><span>Sort</span>
@@ -1233,7 +1586,7 @@ export default function AdminPage() {
               {["all", ...STATUSES].map((s) => {
                 const count = s === "all" ? bookingsList.length : bookingsList.filter((booking) => booking.status === s).length;
                 return (
-                  <button key={s} type="button" aria-pressed={statusFilter === s} className={statusFilter === s ? "active" : ""} onClick={() => setStatusFilter(s)}>
+                  <button key={s} type="button" aria-pressed={statusFilter === s} className={statusFilter === s ? "active" : ""} onClick={() => selectAdminSubsection("bookings", s)}>
                     <span>{s === "all" ? "All" : s.replace("_", " ")}</span><em>{count}</em>
                   </button>
                 );
@@ -1255,6 +1608,7 @@ export default function AdminPage() {
                     </div>
                     <div className="bc-guest">
                       <strong>{b.guestName}</strong>
+                      {b.bookingSource === "walk_in" && <span className="status-pill status-confirmed">Reception walk-in</span>}
                       <a href={`tel:${b.phone}`}><Phone size={12} /> {b.phone}</a>
                       {b.email && <span><Mail size={12} /> {b.email}</span>}
                     </div>
@@ -1281,24 +1635,64 @@ export default function AdminPage() {
         </section>
       )}
 
+      {showWalkIn && (
+        <div className="modal-overlay" onMouseDown={(event) => { if (event.target === event.currentTarget) setShowWalkIn(false); }}>
+          <section className="modal-dialog max-h-[90vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="walk-in-dialog-title">
+            <button type="button" className="modal-close-btn" onClick={() => setShowWalkIn(false)} aria-label="Close walk-in booking form"><X size={18} /></button>
+            <div className="modal-head">
+              <span className="eyebrow"><span className="eyebrow-line" /> RECEPTION</span>
+              <h2 id="walk-in-dialog-title">Record a walk-in booking</h2>
+              <p className="modal-sub">Use this for a guest booking in person. Availability, current rates, tax and the pro-forma invoice are calculated automatically. After saving, assign a physical room and record any payment in Operations.</p>
+            </div>
+            <form onSubmit={createWalkIn} className="admin-modal-form">
+              <label><span>Guest full name</span><input autoFocus required maxLength={160} value={walkInForm.guestName} onChange={(event) => setWalkInForm({ ...walkInForm, guestName: event.target.value })} autoComplete="name" /></label>
+              <label><span>Phone number</span><input required maxLength={40} value={walkInForm.phone} onChange={(event) => setWalkInForm({ ...walkInForm, phone: event.target.value })} autoComplete="tel" /></label>
+              <label><span>Email address <small>(optional)</small></span><input type="email" maxLength={180} value={walkInForm.email} onChange={(event) => setWalkInForm({ ...walkInForm, email: event.target.value })} autoComplete="email" /></label>
+              <label><span>Room type</span>
+                <select required value={walkInForm.roomTypeId} onChange={(event) => setWalkInForm({ ...walkInForm, roomTypeId: event.target.value })}>
+                  <option value="">Choose a room type</option>
+                  {roomsList.filter((room) => room.isActive).map((room) => <option key={room.id} value={room.id}>{room.name} · {money(room.rate)} per night</option>)}
+                </select>
+              </label>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label><span>Check-in</span><input required type="date" value={walkInForm.checkIn} onChange={(event) => setWalkInForm({ ...walkInForm, checkIn: event.target.value })} /></label>
+                <label><span>Check-out</span><input required type="date" value={walkInForm.checkOut} onChange={(event) => setWalkInForm({ ...walkInForm, checkOut: event.target.value })} /></label>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label><span>Adults</span><input required type="number" min="1" max="20" value={walkInForm.adults} onChange={(event) => setWalkInForm({ ...walkInForm, adults: event.target.value })} /></label>
+                <label><span>Children</span><input required type="number" min="0" max="20" value={walkInForm.children} onChange={(event) => setWalkInForm({ ...walkInForm, children: event.target.value })} /></label>
+              </div>
+              <label><span>Arrival details <small>(optional)</small></span><input maxLength={80} value={walkInForm.arrival} onChange={(event) => setWalkInForm({ ...walkInForm, arrival: event.target.value })} /></label>
+              <label><span>Guest requests <small>(optional)</small></span><textarea rows={3} value={walkInForm.requests} onChange={(event) => setWalkInForm({ ...walkInForm, requests: event.target.value })} /></label>
+              <div className="admin-form-actions">
+                <button type="button" className="admin-btn" onClick={() => setShowWalkIn(false)}>Go back</button>
+                <button type="submit" className="admin-btn admin-btn-primary" disabled={busy || roomsList.every((room) => !room.isActive)}>
+                  {busy ? <><Loader2 size={15} className="spin" /> Saving…</> : <><Plus size={15} /> Review and record booking</>}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {/* ---------------- INVOICES ---------------- */}
       {tab === "invoices" && (
         <section className="admin-content-section">
           <div className="section-toolbar">
-            <div className="toolbar-info"><h2>Invoices & receipts</h2><p>Every booking gets a pro-forma automatically. Recording full payment converts it to a receipt. Download or email the PDF.</p></div>
+            <div className="toolbar-info"><h2>Invoices & receipts</h2><p>Guest files are grouped by phone number, using email when a phone is missing, then organized by issue month and day. Search a guest or choose an exact date to find an invoice.</p></div>
           </div>
           {invoices.length > 0 && (
             <div className="invoice-controls">
               <label className="admin-search">
                 <Search size={16} />
-                <input aria-label="Search invoices" value={invoiceQuery} onChange={(event) => setInvoiceQuery(event.target.value)} placeholder="Invoice number, booking reference, guest, email, or room" />
+                <input aria-label="Search invoices" value={invoiceQuery} onChange={(event) => setInvoiceQuery(event.target.value)} placeholder="Guest, phone number, email, invoice or booking reference" />
                 {invoiceQuery && <button type="button" onClick={() => setInvoiceQuery("")} aria-label="Clear invoice search"><X size={14} /></button>}
               </label>
               <div className="invoice-filter-row">
                 <div className="filter-chips" role="group" aria-label="Filter invoices by status">
                   {["all", "proforma", "sent", "paid", "cancelled"].map((status) => {
                     const count = status === "all" ? invoices.length : invoices.filter((invoice) => invoice.status.toLowerCase() === status).length;
-                    return <button key={status} type="button" aria-pressed={invoiceStatus === status} className={invoiceStatus === status ? "active" : ""} onClick={() => setInvoiceStatus(status)}><span>{status === "all" ? "All" : status}</span><em>{count}</em></button>;
+                    return <button key={status} type="button" aria-pressed={invoiceStatus === status} className={invoiceStatus === status ? "active" : ""} onClick={() => selectAdminSubsection("invoices", status)}><span>{status === "all" ? "All" : status}</span><em>{count}</em></button>;
                   })}
                 </div>
                 <div className="admin-bookings-toolbar-meta">
@@ -1312,36 +1706,160 @@ export default function AdminPage() {
                   </label>
                 </div>
               </div>
+              <div className="invoice-date-filters" role="group" aria-label="Filter invoices by issue date">
+                <label>
+                  <span>Issue month</span>
+                  <input
+                    aria-label="Filter by invoice month"
+                    type="month"
+                    value={invoiceMonth}
+                    onChange={(event) => {
+                      const month = event.target.value;
+                      setInvoiceMonth(month);
+                      if (invoiceDay && !invoiceDay.startsWith(month)) setInvoiceDay("");
+                    }}
+                  />
+                </label>
+                <label>
+                  <span>Specific day</span>
+                  <input
+                    aria-label="Filter by invoice day"
+                    type="date"
+                    value={invoiceDay}
+                    onChange={(event) => {
+                      const day = event.target.value;
+                      setInvoiceDay(day);
+                      if (day) setInvoiceMonth(day.slice(0, 7));
+                    }}
+                  />
+                </label>
+                {(invoiceQuery || invoiceMonth || invoiceDay || invoiceStatus !== "all") && (
+                  <button
+                    type="button"
+                    className="btn-action btn-view"
+                    onClick={() => {
+                      setInvoiceQuery("");
+                      setInvoiceMonth("");
+                      setInvoiceDay("");
+                      selectAdminSubsection("invoices", "all");
+                    }}
+                  >
+                    <X size={14} /> Clear filters
+                  </button>
+                )}
+              </div>
             </div>
           )}
           {invoices.length === 0 ? (
             <div className="empty-state"><FileText size={34} /><p>No invoices yet.</p></div>
-          ) : filteredInvoices.length === 0 ? (
+          ) : invoiceGuestFolders.length === 0 ? (
             <div className="empty-state"><Search size={34} /><p>No invoices match these filters.</p></div>
           ) : (
-            <div className="invoice-list">
-              {filteredInvoices.map((inv) => (
-                <article key={inv.id} className="invoice-row">
-                  <div className="inv-main">
-                    <strong>{inv.invoiceNumber}</strong>
-                    <span>Booking {inv.bookingRef} · {inv.guestName}</span>
-                    <small>{inv.roomType} · {inv.checkIn} → {inv.checkOut}</small>
-                  </div>
-                  <div className="inv-money">
-                    <strong>{money(inv.totalAmount)}</strong>
-                    <small className={inv.balanceDue > 0 ? "due" : "paid"}>{inv.balanceDue > 0 ? `Due ${money(inv.balanceDue)}` : "Paid"}</small>
-                  </div>
-                  <span className={`status-pill inv-${inv.status}`}>{inv.status}</span>
-                  <div className="inv-actions">
-                    <a className="btn-action btn-pdf" href={`/api/invoices/${inv.bookingRef}`} download><Download size={14} /> PDF</a>
-                    <button className="btn-action btn-view" onClick={() => { const b = bookingsList.find((x) => x.reference === inv.bookingRef); if (b) { selectTab("bookings"); openBooking(b); } }}><Mail size={14} /> Email</button>
-                  </div>
-                </article>
-              ))}
+            <div className="invoice-archive">
+              <div className="invoice-archive-summary" aria-label="Invoice archive summary">
+                <article><span>Guest files</span><strong>{invoiceGuestFolders.length}</strong><small>Phone first · email fallback</small></article>
+                <article><span>Invoices found</span><strong>{filteredInvoices.length}</strong><small>For the current filters</small></article>
+                <article><span>Collected</span><strong>{money(filteredInvoices.reduce((sum, invoice) => sum + invoice.amountPaid, 0))}</strong><small>Payments recorded</small></article>
+                <article><span>Outstanding</span><strong>{money(filteredInvoices.reduce((sum, invoice) => sum + invoice.balanceDue, 0))}</strong><small>Balance still due</small></article>
+              </div>
+              <div className="invoice-folder-list">
+                {invoiceGuestFolders.map((guest) => (
+                  <details
+                    key={guest.key}
+                    className="invoice-guest-folder"
+                    open={Boolean(invoiceQuery || invoiceMonth || invoiceDay) || invoiceGuestFolders.length === 1}
+                  >
+                    <summary className="invoice-guest-summary">
+                      <div className="invoice-guest-identity">
+                        <strong>{guest.name}</strong>
+                        <span>{guest.phone || "Phone number not recorded"} · {guest.invoices.length} {guest.invoices.length === 1 ? "invoice" : "invoices"}</span>
+                        {guest.email && <small>{guest.email}</small>}
+                      </div>
+                      <div className="invoice-guest-totals">
+                        <span>Collected {money(guest.amountPaid)}</span>
+                        <strong>Due {money(guest.balanceDue)}</strong>
+                        <small>Total invoiced {money(guest.totalAmount)}</small>
+                      </div>
+                    </summary>
+                    <div className="invoice-folder-months">
+                      {guest.months.map((month) => (
+                        <details
+                          key={month.key}
+                          className="invoice-month-folder"
+                          open={Boolean(invoiceQuery || invoiceDay) || invoiceMonth === month.key || guest.months.length === 1}
+                        >
+                          <summary>
+                            <strong>{month.label}</strong>
+                            <span>{month.days.reduce((count, day) => count + day.invoices.length, 0)} invoices · {month.days.length} {month.days.length === 1 ? "day" : "days"}</span>
+                          </summary>
+                          <div className="invoice-month-days">
+                            {month.days.map((day) => (
+                              <section key={day.date} className="invoice-day-group" aria-label={`Invoices issued ${day.date}`}>
+                                <header>
+                                  <h3>{new Intl.DateTimeFormat("en", {
+                                    weekday: "long",
+                                    day: "numeric",
+                                    month: "long",
+                                    year: "numeric",
+                                    timeZone: MALAWI_TZ,
+                                  }).format(new Date(`${day.date}T12:00:00.000Z`))}</h3>
+                                  <span>{day.invoices.length} {day.invoices.length === 1 ? "invoice" : "invoices"}</span>
+                                </header>
+                                <div className="invoice-list">
+                                  {day.invoices.map((inv) => (
+                                    <article key={inv.id} className="invoice-row">
+                                      <div className="inv-main">
+                                        <strong>{inv.invoiceNumber}</strong>
+                                        <span>Booking {inv.bookingRef} · {inv.guestName}</span>
+                                        <small>{inv.roomType} · {inv.checkIn} → {inv.checkOut}</small>
+                                      </div>
+                                      <div className="inv-money">
+                                        <strong>{money(inv.totalAmount)}</strong>
+                                        <small className={inv.balanceDue > 0 ? "due" : "paid"}>{inv.balanceDue > 0 ? `Due ${money(inv.balanceDue)}` : "Paid"}</small>
+                                      </div>
+                                      <span className={`status-pill inv-${inv.status}`}>{inv.status}</span>
+                                      <div className="invoice-issue-date">
+                                        <label htmlFor={`invoice-issue-date-${inv.id}`}>Issue date</label>
+                                        <input
+                                          id={`invoice-issue-date-${inv.id}`}
+                                          type="date"
+                                          value={invoiceDateDrafts[inv.id] ?? malawiDatePart(new Date(inv.issuedAt))}
+                                          onChange={(event) => setInvoiceDateDrafts((drafts) => ({ ...drafts, [inv.id]: event.target.value }))}
+                                          disabled={!isMotelManager || invoiceDateBusy === inv.id}
+                                        />
+                                        {isMotelManager && (
+                                          <button
+                                            type="button"
+                                            className="btn-action btn-view"
+                                            onClick={() => void saveInvoiceIssueDate(inv)}
+                                            disabled={invoiceDateBusy === inv.id || (invoiceDateDrafts[inv.id] ?? malawiDatePart(new Date(inv.issuedAt))) === malawiDatePart(new Date(inv.issuedAt))}
+                                          >
+                                            {invoiceDateBusy === inv.id ? <Loader2 size={13} className="spin" /> : <CheckCircle2 size={13} />} Save date
+                                          </button>
+                                        )}
+                                      </div>
+                                      <div className="inv-actions">
+                                        <a className="btn-action btn-pdf" href={`/api/invoices/${inv.bookingRef}`} download><Download size={14} /> PDF</a>
+                                        <button className="btn-action btn-view" onClick={() => { const b = bookingsList.find((x) => x.reference === inv.bookingRef); if (b) { selectTab("bookings"); openBooking(b); } }}><Mail size={14} /> Email</button>
+                                      </div>
+                                    </article>
+                                  ))}
+                                </div>
+                              </section>
+                            ))}
+                          </div>
+                        </details>
+                      ))}
+                    </div>
+                  </details>
+                ))}
+              </div>
             </div>
           )}
         </section>
       )}
+
+      {tab === "quotes" && isMotelManager && <QuoteManagement statusFilter={quoteStatusFilter} invoiceFilter={quoteInvoiceFilter} />}
 
       {/* ---------------- GALLERY ---------------- */}
       {tab === "gallery" && (
@@ -1367,7 +1885,7 @@ export default function AdminPage() {
             </label>
             <label>
               <span className="sr-only">Filter by category</span>
-              <select value={galleryCategory} onChange={(event) => setGalleryCategory(event.target.value)}>
+              <select value={galleryCategory} onChange={(event) => selectAdminSubsection("gallery", event.target.value)}>
                 <option value="all">All categories</option>
                 {["Rooms", "Property", "Dining", "Events", "Work"].map((category) => (
                   <option key={category} value={category}>{category} ({gallery.filter((image) => image.category === category).length})</option>
@@ -1407,7 +1925,7 @@ export default function AdminPage() {
               <ImageIcon size={24} aria-hidden="true" />
               <strong>{gallery.length === 0 ? "Your gallery is ready for its first picture" : "No pictures match these filters"}</strong>
               <p>{gallery.length === 0 ? "Add a real motel photo, then give it a clear title and description for guests." : "Try another search or category, or clear the filters to see all pictures."}</p>
-              {gallery.length > 0 && <button className="admin-btn admin-btn-secondary" onClick={() => { setGalleryQuery(""); setGalleryCategory("all"); }}>Clear filters</button>}
+              {gallery.length > 0 && <button className="admin-btn admin-btn-secondary" onClick={() => { setGalleryQuery(""); selectAdminSubsection("gallery", "all"); }}>Clear filters</button>}
               {gallery.length === 0 && isMotelManager && <button className="admin-btn admin-btn-primary" onClick={openAddImage}><Plus size={15} /> Add first picture</button>}
             </div>
           ) : (
@@ -1442,8 +1960,10 @@ export default function AdminPage() {
               : <small className="hint">Admins only — staff can view posts here.</small>}
           </div>
           {postsError && <div className="booking-error-banner" role="alert"><X size={14} /><span>{postsError}</span></div>}
-          <div className="posts-admin-grid">
-            {posts.map((p) => (
+          {posts.length === 0 ? (
+            <div className="empty-state"><p>No posts have been published yet.</p></div>
+          ) : <div className="posts-admin-grid">
+            {filteredPosts.length === 0 ? <div className="empty-state"><p>No posts match this category or status.</p></div> : filteredPosts.map((p) => (
               <article key={p.id} className={`post-admin-card ${!p.isActive ? "post-inactive" : ""}`}>
                 {p.imageUrl && <div className="post-img-wrap"><img src={p.imageUrl} alt={p.title} /><span className="post-cat-badge">{p.category}</span></div>}
                 <div className="post-admin-body">
@@ -1465,7 +1985,7 @@ export default function AdminPage() {
                 )}
               </article>
             ))}
-          </div>
+          </div>}
         </section>
       )}
 
@@ -1478,8 +1998,8 @@ export default function AdminPage() {
               <p>{menuView === "items" ? "Prices are MWK per dish. Changes update the guest menu; front-desk staff can still only mark dishes sold out." : "Choose the guest popup schedule and message for every meal period."}</p>
             </div>
             <div className="inline-actions">
-              <button type="button" className={`admin-btn ${menuView === "items" ? "admin-btn-primary" : "admin-btn-secondary"}`} onClick={() => setMenuView("items")}>Menu items</button>
-              {isAdmin && <button type="button" className={`admin-btn ${menuView === "alerts" ? "admin-btn-primary" : "admin-btn-secondary"}`} onClick={() => setMenuView("alerts")}>Meal alerts</button>}
+              <button type="button" className={`admin-btn ${menuView === "items" ? "admin-btn-primary" : "admin-btn-secondary"}`} onClick={() => selectAdminSubsection("menu", "items")}>Menu items</button>
+              {isAdmin && <button type="button" className={`admin-btn ${menuView === "alerts" ? "admin-btn-primary" : "admin-btn-secondary"}`} onClick={() => selectAdminSubsection("menu", "alerts")}>Meal alerts</button>}
               {menuView === "items" && <>
                 <span className="admin-action-total">{menuItems.length} item{menuItems.length === 1 ? "" : "s"}</span>
                 <button type="button" className="admin-btn admin-btn-primary" onClick={addMenuItem}><Plus size={14} /> Add menu item</button>
@@ -1879,10 +2399,46 @@ export default function AdminPage() {
       )}
       {/* ---------------- ROOMS (admin only) ---------------- */}
       {tab === "rooms" && isMotelManager && (
-        <section className="admin-content-section">
-          <div className="section-toolbar">
-            <div className="toolbar-info"><h2>Rooms / services</h2><p>Manage room rates and connect room photos from the Pictures gallery. New prices apply to future bookings.</p></div>
-            <button type="button" className="admin-btn admin-btn-primary" onClick={() => setShowAddRoom(true)}><Plus size={15} /> Add room</button>
+        <section className="admin-content-section room-types-page">
+          <div className="section-toolbar room-types-toolbar">
+            <div className="toolbar-info">
+              <span className="admin-dashboard-eyebrow"><BedDouble size={14} /> ROOM INVENTORY</span>
+              <h2>Room types</h2>
+              <p>Manage guest-facing room categories, rates, photos, and configured inventory. Rate changes apply to future quotes and bookings.</p>
+            </div>
+            <button type="button" className="admin-btn admin-btn-primary" onClick={() => setShowAddRoom(true)}><Plus size={15} /> Add room type</button>
+          </div>
+          <div className="room-admin-overview" aria-label="Room inventory summary">
+            <article><span>Room types</span><strong>{roomInventorySummary.types}</strong><small>Configured categories</small></article>
+            <article><span>Rooms across types</span><strong>{roomInventorySummary.rooms}</strong><small>Total configured inventory</small></article>
+            <article><span>Visible types</span><strong>{roomInventorySummary.visibleTypes}</strong><small>Shown in booking options</small></article>
+            <article><span>Hidden types</span><strong>{roomInventorySummary.hiddenTypes}</strong><small>Not shown to guests</small></article>
+          </div>
+          <div className="room-admin-controls">
+            <label className="room-admin-search">
+              <Search size={16} aria-hidden="true" />
+              <input
+                type="search"
+                value={roomSearch}
+                onChange={(event) => setRoomSearch(event.target.value)}
+                placeholder="Search room types, bed, or features…"
+                aria-label="Search room types"
+              />
+              {roomSearch && <button type="button" onClick={() => setRoomSearch("")} aria-label="Clear room search"><X size={14} /></button>}
+            </label>
+            <label className="room-admin-sort">
+              <span>Sort by</span>
+              <select value={roomSort} onChange={(event) => setRoomSort(event.target.value as typeof roomSort)}>
+                <option value="default">Default order</option>
+                <option value="name">Name A–Z</option>
+                <option value="rate-low">Rate: low to high</option>
+                <option value="rate-high">Rate: high to low</option>
+                <option value="inventory">Inventory: largest first</option>
+              </select>
+            </label>
+            <p className="room-admin-result-count" role="status" aria-live="polite">
+              Showing {filteredRooms.length} of {roomInventorySummary.types} room types
+            </p>
           </div>
           {showAddRoom && (
           <div
@@ -1896,15 +2452,15 @@ export default function AdminPage() {
             }}
           >
           <div className="modal-dialog room-edit-dialog room-add-dialog" role="dialog" aria-modal="true" aria-labelledby="room-add-dialog-title">
-          <button className="modal-close-btn" type="button" onClick={closeAddRoom} aria-label="Close add room form" disabled={roomBusy}><X size={18} /></button>
+          <button className="modal-close-btn" type="button" onClick={closeAddRoom} aria-label="Close add room type form" disabled={roomBusy}><X size={18} /></button>
           <div className="modal-head">
             <span className="eyebrow"><span className="eyebrow-line" /> ROOM SETUP</span>
-            <h2 id="room-add-dialog-title">Add a room or service</h2>
-            <p>Set the room type, nightly prices, inventory, and select its photos from the Pictures gallery.</p>
+            <h2 id="room-add-dialog-title">Add a room type</h2>
+            <p>Set its nightly prices and inventory, then select guest-facing photos from the Pictures gallery.</p>
           </div>
           <form onSubmit={addRoom} className="admin-modal-form">
             <div className="form-grid-2">
-              <label><span>ID (slug)</span><input autoFocus value={roomForm.id} onChange={(e) => setRoomForm({ ...roomForm, id: e.target.value })} placeholder="e.g. executive" /></label>
+              <label><span>Room type ID (slug)</span><input autoFocus value={roomForm.id} onChange={(e) => setRoomForm({ ...roomForm, id: e.target.value })} placeholder="e.g. executive" /></label>
               <label><span>Name *</span><input required value={roomForm.name} onChange={(e) => setRoomForm({ ...roomForm, name: e.target.value })} placeholder="e.g. Executive Suite" /></label>
             </div>
             <div className="form-grid-2">
@@ -1935,39 +2491,63 @@ export default function AdminPage() {
             <div className="inline-actions menu-edit-actions">
               <button type="button" className="admin-btn admin-btn-secondary" onClick={closeAddRoom} disabled={roomBusy}>Cancel</button>
               <button type="submit" className="admin-btn admin-btn-primary" disabled={roomBusy}>
-                {roomBusy ? <><Loader2 size={15} className="spin" /> Adding room…</> : <><Plus size={15} /> Add room / service</>}
+                {roomBusy ? <><Loader2 size={15} className="spin" /> Adding room type…</> : <><Plus size={15} /> Add room type</>}
               </button>
             </div>
           </form>
           </div>
           </div>
           )}
-          <div className="room-admin-grid">
-            {roomsList.map((r) => {
+          {filteredRooms.length === 0 ? (
+            <div className="room-admin-empty">
+              <BedDouble size={24} />
+              <strong>{roomsList.length === 0 ? "No room types yet" : "No room types match this view"}</strong>
+              <p>{roomsList.length === 0 ? "Add a room type to configure guest-facing rates and inventory." : "Try a different search or choose another room-type group in the navigation."}</p>
+              {roomSearch && <button type="button" className="admin-btn admin-btn-secondary" onClick={() => setRoomSearch("")}>Clear search</button>}
+            </div>
+          ) : <div className="room-admin-grid">
+            {filteredRooms.map((r) => {
               const images = roomImageUrls(r.images);
+              const features = roomStringList(r.features, "features");
               const galleryImageCount = images.filter((url) => gallery.some((image) => image.category === "Rooms" && image.imageUrl === url)).length;
               const unlistedImageCount = images.length - galleryImageCount;
               return (
                 <article key={r.id} className="room-admin-card">
-                  <SafeImage src={images[0]} alt={`${r.name} at Sunrise Motel`} width={640} height={360} className="room-admin-photo" fallbackLabel="Add room photos from Pictures" />
+                  <div className="room-admin-photo-frame">
+                    <SafeImage src={images[0]} alt={`${r.name} at Sunrise Motel`} width={640} height={360} className="room-admin-photo" fallbackLabel="Add room photos from Pictures" />
+                    {r.badge && <span className="room-admin-badge">{r.badge}</span>}
+                    <span className="room-admin-photo-count">{images.length} photo{images.length === 1 ? "" : "s"}</span>
+                  </div>
                   <div className="room-admin-card-content">
                     <div className="room-admin-card-heading">
-                      <div><h3>{r.name}</h3><small>{r.id} · {r.totalInventory} room{r.totalInventory === 1 ? "" : "s"} in this type</small></div>
-                      <span className={r.isActive ? "room-live-status" : "room-live-status hidden"}>{r.isActive ? "Live" : "Hidden"}</span>
+                      <div><h3>{r.name}</h3><small>Type ID · {r.id} · {r.totalInventory} room{r.totalInventory === 1 ? "" : "s"}</small></div>
+                      <span className={r.isActive ? "room-live-status" : "room-live-status hidden"}>{r.isActive ? "Visible" : "Hidden"}</span>
                     </div>
                     <strong className="room-admin-rate">{money(r.rate)} <span>/ night</span></strong>
                     {(r.weekendPrice ?? 0) > 0 && <small className="room-admin-weekend">Weekend · {money(r.weekendPrice ?? 0)} / night</small>}
-                    <small>{galleryImageCount} picture{galleryImageCount === 1 ? "" : "s"} linked from Pictures{unlistedImageCount > 0 ? ` · ${unlistedImageCount} existing photo${unlistedImageCount === 1 ? "" : "s"}` : ""}</small>
+                    {r.description && r.description.trim() !== r.name && <p className="room-admin-description">{r.description}</p>}
+                    <div className="room-admin-facts" aria-label={`${r.name} room details`}>
+                      {r.bed && <span><BedDouble size={13} /> {r.bed}</span>}
+                      {r.sleeps && <span><Users size={13} /> {r.sleeps}</span>}
+                      {r.size && r.size !== "—" && <span>{r.size}</span>}
+                    </div>
+                    {features.length > 0 && (
+                      <div className="room-admin-features" aria-label={`${r.name} features`}>
+                        {features.slice(0, 3).map((feature, index) => <span key={`${feature}-${index}`}>{feature}</span>)}
+                        {features.length > 3 && <span>+{features.length - 3} more</span>}
+                      </div>
+                    )}
+                    <small className="room-admin-photo-meta"><ImageIcon size={13} /> {galleryImageCount} linked from Pictures{unlistedImageCount > 0 ? ` · ${unlistedImageCount} existing` : ""}</small>
                     <div className="room-admin-actions">
-                      <button type="button" className="admin-btn admin-btn-secondary" onClick={() => openRoomEditor(r)}>Edit price &amp; photos</button>
-                      <button type="button" className="admin-btn" onClick={() => toggleRoom(r.id, !r.isActive)}>{r.isActive ? "Hide" : "Show"}</button>
-                      <button type="button" className="btn-delete-post" onClick={() => removeRoom(r.id)}>Remove</button>
+                      <button type="button" className="admin-btn admin-btn-secondary" onClick={() => openRoomEditor(r)} disabled={roomActionBusy}>Edit type</button>
+                      <button type="button" className="admin-btn" onClick={() => toggleRoom(r.id, !r.isActive)} disabled={roomActionBusy}>{r.isActive ? "Hide type" : "Show type"}</button>
+                      <button type="button" className="btn-delete-post" onClick={() => removeRoom(r)} disabled={roomActionBusy}>Remove type</button>
                     </div>
                   </div>
                 </article>
               );
             })}
-          </div>
+          </div>}
         </section>
       )}
 
@@ -1986,7 +2566,7 @@ export default function AdminPage() {
             <button className="modal-close-btn" type="button" onClick={() => !roomBusy && setEditingRoom(null)} aria-label="Close room editor" disabled={roomBusy}><X size={18} /></button>
             <div className="modal-head">
               <span className="eyebrow"><span className="eyebrow-line" /> ROOM PRICING &amp; PHOTOS</span>
-              <h2 id="room-edit-dialog-title">Edit {editingRoom.name}</h2>
+              <h2 id="room-edit-dialog-title">Edit room type · {editingRoom.name}</h2>
               <p>Update rates and link room photos from the admin Pictures gallery. New prices apply to future quotes; existing bookings keep their agreed price.</p>
             </div>
             <form className="admin-modal-form" onSubmit={saveRoom}>
@@ -2003,7 +2583,7 @@ export default function AdminPage() {
               <div className="inline-actions menu-edit-actions">
                 <button type="button" className="admin-btn admin-btn-secondary" onClick={() => setEditingRoom(null)} disabled={roomBusy}>Cancel</button>
                 <button type="submit" className="admin-btn admin-btn-primary" disabled={roomBusy}>
-                  {roomBusy ? <><Loader2 size={15} className="spin" /> Saving…</> : <><FileText size={14} /> Save room changes</>}
+                  {roomBusy ? <><Loader2 size={15} className="spin" /> Saving…</> : <><FileText size={14} /> Save room type</>}
                 </button>
               </div>
             </form>
@@ -2012,59 +2592,8 @@ export default function AdminPage() {
       )}
 
       {/* ---------------- REPORTS ---------------- */}
-          {tab === "reports" && (
-            <section className="admin-content-section admin-reports-page">
-              <div className="section-toolbar admin-reports-heading">
-                <div className="toolbar-info">
-                  <span className="admin-dashboard-eyebrow">OPERATIONS REPORTS</span>
-                  <h2>Reports &amp; exports</h2>
-                  <p>Choose a register to print or export for your records.</p>
-                </div>
-              </div>
-
-              <div className="report-summary" aria-label="Current booking totals">
-                <div><span>Bookings</span><strong>{stats.total}</strong></div>
-                <div><span>Collected</span><strong>{money(stats.collected)}</strong></div>
-                <div><span>Outstanding</span><strong>{money(stats.outstanding)}</strong></div>
-              </div>
-
-              <div className="report-grid">
-                <article className="report-card">
-                  <span className="report-card-icon"><Calendar size={17} /></span>
-                  <h3>Booking register</h3>
-                  <p>Guest details, room, stay dates, status, and payment balances.</p>
-                  <small>{stats.total} booking record{stats.total === 1 ? "" : "s"} · {money(stats.collected)} collected</small>
-                  <div className="report-card-actions">
-                    <a className="admin-btn admin-btn-secondary" href="/api/admin/reports" target="_blank" rel="noreferrer"><Printer size={14} /> Print / PDF</a>
-                    <a className="admin-btn admin-btn-primary" href="/api/admin/reports?format=csv" download><Download size={14} /> CSV</a>
-                  </div>
-                </article>
-
-                <article className="report-card">
-                  <span className="report-card-icon report-card-icon-green"><CreditCard size={17} /></span>
-                  <h3>Night audit</h3>
-                  <p>Stored daily occupancy, room and POS revenue, expenses, and net totals.</p>
-                  <small>Closed days · latest totals first</small>
-                  <div className="report-card-actions">
-                    <a className="admin-btn admin-btn-secondary" href="/api/admin/reports?report=night-audit" target="_blank" rel="noreferrer"><Printer size={14} /> Print / PDF</a>
-                    <a className="admin-btn admin-btn-primary" href="/api/admin/reports?report=night-audit&amp;format=csv" download><Download size={14} /> CSV</a>
-                  </div>
-                </article>
-
-                <article className="report-card">
-                  <span className="report-card-icon report-card-icon-bronze"><FileText size={17} /></span>
-                  <h3>Expense ledger</h3>
-                  <p>Recorded expenses with category, date, payment method, and approver.</p>
-                  <small>All expense entries · newest first</small>
-                  <div className="report-card-actions">
-                    <a className="admin-btn admin-btn-secondary" href="/api/admin/reports?report=expenses" target="_blank" rel="noreferrer"><Printer size={14} /> Print / PDF</a>
-                    <a className="admin-btn admin-btn-primary" href="/api/admin/reports?report=expenses&amp;format=csv" download><Download size={14} /> CSV</a>
-                  </div>
-                </article>
-              </div>
-            </section>
-          )}
-          <footer className="admin-foot"><ShieldCheck size={13} /> Staff-only portal · guests never see a login · <Users size={13} /> {bookingsList.length} guest records</footer>
+          {tab === "reports" && isMotelManager && <AdminReports report={reportType} onReportChange={(report) => selectAdminSubsection("reports", report)} />}
+          <footer className="admin-foot"><ShieldCheck size={13} /> Manager-only portal · guests never see a login · <Users size={13} /> {bookingsList.length} guest records</footer>
         </main>
       </div>
     </div>

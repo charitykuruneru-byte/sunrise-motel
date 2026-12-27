@@ -5,6 +5,7 @@ import { db } from "@/db";
 import { roomsTable, serviceTasksTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
 import { readSession } from "@/lib/staff-auth";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { ROOM_STATES, ensureRoomsSeeded } from "@/lib/hotel";
 
 export const dynamic = "force-dynamic";
@@ -66,6 +67,7 @@ export async function POST(request: Request) {
         status: "in_progress",
       })
       .returning();
+    revalidateLiveContent();
     await logAudit({
       action: "TASK_OPENED",
       entity: "service_task",
@@ -109,6 +111,7 @@ export async function PATCH(request: Request) {
         })
         .where(eq(serviceTasksTable.id, task.id))
         .returning();
+      revalidateLiveContent();
       await logAudit({
         action: done ? "TASK_DONE" : "TASK_UPDATED",
         entity: "service_task",
@@ -151,6 +154,7 @@ export async function PATCH(request: Request) {
         .where(and(eq(serviceTasksTable.roomNumber, room.roomNumber), eq(serviceTasksTable.kind, "cleaning"), inArray(serviceTasksTable.status, OPEN_STATUSES)));
     }
 
+    revalidateLiveContent();
     await logAudit({
       action: "ROOM_STATE_CHANGED",
       entity: "room",

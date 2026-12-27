@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, CheckCheck, Loader2, MessageSquare, Search, Send } from "lucide-react";
+import { AlertTriangle, CheckCheck, Loader2, MessageSquare, RefreshCw, Search, Send } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, ageLabel, BTN, BTN_DANGER, BTN_PRIMARY, INPUT, money, THREAD_STATUS_LABEL } from "./shared";
 
@@ -66,35 +66,69 @@ export default function DeskIssues({
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<"all" | "new" | "urgent" | "escalated">("all");
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [sendNotice, setSendNotice] = useState<{ threadId: string; sentAt: string } | null>(null);
 
   const load = useCallback(async () => {
-    const data = await api<{
-      rooms: { roomNumber: string; threads: Thread[]; emergency: boolean }[];
-      threads: Thread[];
-      totals: { open: number; emergencies: number; escalated: number; unacknowledged: number };
-    }>("/api/desk/issues");
-    setRooms(data.rooms);
-    setThreads(data.threads);
-    setTotals(data.totals);
-    setOpenId((current) => current ?? data.rooms[0]?.threads[0]?.id ?? null);
+    try {
+      const data = await api<{
+        rooms: { roomNumber: string; threads: Thread[]; emergency: boolean }[];
+        threads: Thread[];
+        totals: { open: number; emergencies: number; escalated: number; unacknowledged: number };
+      }>("/api/desk/issues");
+      setRooms(data.rooms);
+      setThreads(data.threads);
+      setTotals(data.totals);
+      setOpenId((current) => current ?? data.rooms[0]?.threads[0]?.id ?? null);
+      setLoadError("");
+      setUpdatedAt(new Date());
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load messages and issues.");
+      throw error;
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load().catch(() => {});
+    const refreshInterval = window.setInterval(() => {
+      void load().catch((error) => setToast(error instanceof Error ? error.message : "Could not refresh messages."));
+    }, 60_000);
+    return () => window.clearInterval(refreshInterval);
+  }, [load, setToast]);
 
   const selected = threads.find((thread) => thread.id === openId) ?? null;
   const filteredRooms = rooms
     .map((room) => ({
       ...room,
       threads: room.threads.filter((thread) =>
-        `${thread.guestName ?? ""} ${thread.subject ?? ""} ${thread.roomNumber ?? ""} ${thread.kind}`
+        `${thread.guestName ?? ""} ${thread.subject ?? ""} ${thread.roomNumber ?? ""} ${thread.kind} ${thread.messages.at(-1)?.body ?? ""}`
           .toLowerCase()
-          .includes(query.trim().toLowerCase()),
+          .includes(query.trim().toLowerCase()) &&
+        (filter === "all" ||
+          (filter === "new" && thread.status === "open") ||
+          (filter === "urgent" && (thread.priority === "emergency" || thread.kind === "emergency")) ||
+          (filter === "escalated" && thread.status === "escalated")),
       ),
     }))
     .filter((room) => room.threads.length > 0);
+  const visibleThreadCount = filteredRooms.reduce((count, room) => count + room.threads.length, 0);
+
+  const refreshInbox = async () => {
+    setRefreshing(true);
+    try {
+      await load();
+    } catch (error) {
+      setToast(error instanceof Error ? `Inbox could not refresh: ${error.message}` : "Inbox could not refresh.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
 
   const formatMessageTime = (value: string) => new Date(value).toLocaleString("en-GB", {
     hour: "2-digit",
@@ -151,11 +185,19 @@ export default function DeskIssues({
 
   return (
     <div className="desk-messenger" style={{ gridTemplateColumns: "minmax(0, 1fr)" }}>
-      <section className="desk-manager-page-heading">
+      <section className="desk-manager-page-heading desk-issues-heading">
         <div>
           <span className="desk-manager-eyebrow"><MessageSquare size={14} /> GUEST SERVICE</span>
           <h2>Messages &amp; issues</h2>
           <p>Stay on top of guest conversations and requests.</p>
+        </div>
+        <div className="desk-message-heading-actions">
+          <span className="desk-issue-live-status" role="status">
+            {loading ? "Loading inbox…" : updatedAt ? `Live · updated ${updatedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "Live"}
+          </span>
+          <button className={BTN} type="button" onClick={() => void refreshInbox()} disabled={refreshing || busy}>
+            {refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Refresh
+          </button>
         </div>
         <div className="desk-message-stats" aria-label="Message summary">
           <span><strong>{totals.open}</strong> open</span>
@@ -166,18 +208,35 @@ export default function DeskIssues({
           )}
         </div>
       </section>
+      <section className="desk-inbox-toolbar" aria-label="Filter conversations">
+        <label className="desk-conversation-search">
+          <Search size={15} aria-hidden="true" />
+          <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search guests, rooms or messages" aria-label="Search conversations" />
+        </label>
+        <div className="desk-inbox-filters" role="group" aria-label="Conversation filters">
+          {([
+            ["all", "All open", totals.open],
+            ["new", "Needs reply", totals.unacknowledged],
+            ["urgent", "Urgent", totals.emergencies],
+            ["escalated", "Escalated", totals.escalated],
+          ] as const).map(([key, label, count]) => (
+            <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              {label}<span>{count}</span>
+            </button>
+          ))}
+        </div>
+        <span className="desk-inbox-result-count">{visibleThreadCount} shown</span>
+      </section>
+      {loadError && <p className="desk-workspace-error" role="alert">Inbox data could not be refreshed: {loadError}</p>}
+      {loading && threads.length === 0 && <p className="desk-workspace-loading" role="status">Loading guest conversations…</p>}
 
       <section className="desk-messenger-panel" aria-label="Guest messages">
         <aside className={`desk-conversation-list ${selected ? "desk-conversation-list-has-selection" : ""}`}>
           <div className="desk-conversation-list-head">
             <div>
               <h3>Conversations</h3>
-              <span>{threads.length} {threads.length === 1 ? "thread" : "threads"}</span>
+              <span>{visibleThreadCount} of {totals.open} open</span>
             </div>
-            <label className="desk-conversation-search">
-              <Search size={15} aria-hidden="true" />
-              <input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search guests or rooms" aria-label="Search conversations" />
-            </label>
           </div>
           <div className="desk-conversation-scroll">
             {filteredRooms.length === 0 && (

@@ -13,6 +13,7 @@ import "./desk-navigation.css";
 import "./desk-menu.css";
 import "./desk-orders.css";
 import "./desk-messenger.css";
+import "./design-refresh.css";
 
 /**
  * The absolute origin every relative URL in `metadata` is resolved against — the

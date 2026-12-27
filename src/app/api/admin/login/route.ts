@@ -2,8 +2,9 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { staffTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
-import { cookieValue, getStaffByEmail, readSession, verifyPassword } from "@/lib/staff-auth";
+import { cookieValue, getStaffByEmail, isManagerRole, readSession, verifyPassword } from "@/lib/staff-auth";
 import type { SessionRole } from "@/lib/staff-auth";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { nowDate } from "@/lib/time";
 import { eq } from "drizzle-orm";
 
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
         summary: `Failed staff login for ${email}.`, actor: "manager", actorLabel: email,
         actorEmail: email, ip: clientIp(request), details: { reason: "unknown_email" },
       });
+      revalidateLiveContent();
       return NextResponse.json({ error: "Email or password is incorrect." }, { status: 401 });
     }
     if (!staff.isActive || staff.isDeleted) {
@@ -42,6 +44,7 @@ export async function POST(request: Request) {
         summary: `Login blocked for deactivated account ${email}.`, actor: "manager", actorLabel: email,
         actorId: staff.id, actorEmail: email, actorRole: staff.role, ip: clientIp(request), details: { reason: "deactivated" },
       });
+      revalidateLiveContent();
       return NextResponse.json({ error: "Your account has been deactivated. Contact Super Admin." }, { status: 403 });
     }
     const ok = await verifyPassword(password, staff.passwordSalt, staff.passwordHash);
@@ -52,9 +55,21 @@ export async function POST(request: Request) {
         actorLabel: `${staff.staffCode} — ${staff.name}`, actorId: staff.id, actorEmail: email,
         actorRole: staff.role, ip: clientIp(request), details: { reason: "wrong_password" },
       });
+      revalidateLiveContent();
       return NextResponse.json({ error: "Email or password is incorrect." }, { status: 401 });
     }
+    if (!isManagerRole(staff.role)) {
+      await logAudit({
+        action: "LOGIN_BLOCKED_ROLE", entity: "auth", targetId: staff.id, targetEmail: email,
+        summary: `Non-manager login blocked for ${staff.name} (${staff.staffCode}).`, actor: "manager",
+        actorLabel: `${staff.staffCode} — ${staff.name}`, actorId: staff.id, actorEmail: email,
+        actorRole: staff.role, ip: clientIp(request), details: { reason: "manager_role_required" },
+      });
+      revalidateLiveContent();
+      return NextResponse.json({ error: "This portal is for administrators and managers. Contact a manager if you need access." }, { status: 403 });
+    }
     await db.update(staffTable).set({ lastLoginAt: nowDate() }).where(eq(staffTable.id, staff.id));
+    revalidateLiveContent();
     const res = NextResponse.json({
       success: true,
       user: { id: staff.id, staffCode: staff.staffCode, name: staff.name, email: staff.email, role: staff.role },
@@ -69,6 +84,7 @@ export async function POST(request: Request) {
       summary: `${staff.role} ${staff.name} signed in.`, actor: "manager", actorLabel: staff.name,
       actorId: staff.id, actorEmail: staff.email, actorRole: staff.role, ip: clientIp(request),
     });
+    revalidateLiveContent();
     return res;
   } catch {
     return NextResponse.json({ error: "Login failed. Please try again." }, { status: 500 });
@@ -85,6 +101,7 @@ export async function DELETE(request: Request) {
     summary: user ? `${user.name} locked the portal.` : "Manager locked the portal.",
     actor: "manager", actorLabel: user ? `${user.staffCode} — ${user.name}` : null, ip: clientIp(request),
   });
+  revalidateLiveContent();
   return res;
 }
 

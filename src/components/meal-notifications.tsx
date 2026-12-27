@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { Bell, Clock3, X } from "lucide-react";
+import { Bell, ChevronRight, Clock3, X } from "lucide-react";
 import { usePathname } from "next/navigation";
 
 type MealSetting = {
@@ -237,14 +237,40 @@ export function MealAlertBell({ placement = "header" }: { placement?: "header" |
   return (
     <div className={placement === "floating" ? "fixed bottom-5 right-5 z-[79]" : "relative z-[79]"}>
       {expanded && (
-        <section className={`${placement === "floating" ? "bottom-16 right-0" : "right-0 top-full mt-2"} absolute w-[min(350px,calc(100vw-2rem))] rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl`} aria-label="Meal notification center">
-          <div className="mb-3 flex items-center justify-between"><strong className="text-slate-900">Today&apos;s meal alerts</strong><button onClick={() => setExpanded(false)} aria-label="Close alerts"><X size={17} /></button></div>
-          {visibleAlerts.length === 0 ? <p className="text-sm text-slate-500">No meal alerts are active yet.</p> : visibleAlerts.map((setting) => (
-            <button key={setting.id} type="button" onClick={() => { open(setting); setExpanded(false); }} className="flex w-full items-center gap-3 border-t border-slate-100 py-3 text-left">
-              <span className="text-xl">{icon[setting.mealType] ?? icon.custom}</span>
-              <span className="min-w-0 flex-1"><strong className="block truncate text-sm text-slate-900">{setting.title}</strong><small className="text-slate-500">{setting.status === "active" ? "Available now" : "Finished for today"}</small></span>
-            </button>
-          ))}
+        <section
+          className={`meal-alert-center ${placement === "floating" ? "bottom-16 right-0" : "right-0 top-full mt-2"} absolute w-[min(350px,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl`}
+          aria-label="Meal notification center"
+          data-placement={placement}
+        >
+          <div className="meal-alert-center-heading">
+            <span className="meal-alert-center-heading-icon"><Bell size={16} /></span>
+            <span className="meal-alert-center-heading-copy">
+              <strong>Today&apos;s meal alerts</strong>
+              <small>{active.length ? "Live updates from the kitchen" : "Today at Sunrise Motel"}</small>
+            </span>
+            {active.length > 0 && <span className="meal-alert-center-live-pill">{active.length} live</span>}
+            <button type="button" onClick={() => setExpanded(false)} aria-label="Close alerts" className="meal-alert-center-close"><X size={17} /></button>
+          </div>
+          {visibleAlerts.length === 0 ? (
+            <p className="meal-alert-center-empty">No meal alerts are active yet.</p>
+          ) : visibleAlerts.map((setting) => {
+            const isActive = setting.status === "active";
+            return (
+              <button
+                key={setting.id}
+                type="button"
+                onClick={() => { open(setting); setExpanded(false); }}
+                className={`meal-alert-center-row ${isActive ? "is-active" : ""}`}
+              >
+                <span className="meal-alert-center-meal-icon" aria-hidden="true">{icon[setting.mealType] ?? icon.custom}</span>
+                <span className="meal-alert-center-row-copy">
+                  <strong>{setting.title}</strong>
+                  <small className={isActive ? "is-active" : ""}>{isActive ? "Available now" : "Finished for today"}</small>
+                </span>
+                {isActive && <ChevronRight className="meal-alert-center-chevron" size={17} aria-hidden="true" />}
+              </button>
+            );
+          })}
         </section>
       )}
       <button type="button" onClick={() => setExpanded((value) => !value)} aria-label={`Meal alerts${active.length ? `, ${active.length} active` : ""}`} className="relative flex h-12 w-12 items-center justify-center rounded-full bg-[#0f172a] text-white shadow-xl">

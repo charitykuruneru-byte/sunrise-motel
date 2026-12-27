@@ -1,0 +1,1 @@
+ALTER TABLE "bookings" ADD COLUMN "booking_source" varchar(20) DEFAULT 'direct' NOT NULL;--> statement-breakpoint

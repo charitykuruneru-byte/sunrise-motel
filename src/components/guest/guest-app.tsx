@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  ArrowRight,
   ArrowLeft,
   BedDouble,
   Bell,
@@ -9,9 +10,14 @@ import {
   Loader2,
   LogOut,
   MessageSquare,
+  MessageCircle,
+  Phone,
+  RefreshCw,
   Receipt,
+  Search,
   Send,
   Settings,
+  ShieldCheck,
   Sparkles,
   UtensilsCrossed,
   X,
@@ -128,6 +134,7 @@ const QUICK = [
 export default function GuestApp() {
   const [loading, setLoading] = useState(true);
   const [home, setHome] = useState<Home | null>(null);
+  const [loadError, setLoadError] = useState("");
   const [tab, setTabState] = useState<Tab>("home");
   const [toast, setToast] = useState("");
   const [busy, setBusy] = useState(false);
@@ -184,19 +191,27 @@ export default function GuestApp() {
   };
 
   const load = useCallback(async () => {
+    setLoadError("");
     try {
       const response = await fetch("/api/guest/me");
       if (response.status === 401) {
         setHome(null);
         return;
       }
-      const data = (await response.json()) as Home;
+      const data = (await response.json()) as Home & { error?: string };
+      if (!response.ok) throw new Error(data.error ?? "We couldn't load your stay. Please try again.");
       setHome(data);
       // Badge maths happens here, in the same async refresh that fetched the data —
       // never synchronously in an effect body.
       setUnreadMessages(countUnreadMessages(data.threads));
-    } catch {
+    } catch (error) {
       setHome(null);
+      setLoadError(
+        error instanceof Error && error.message !== "Failed to fetch"
+          ? error.message
+          : "We couldn't connect to Sunrise Motel. Check your connection and try again.",
+      );
+      console.error("Guest app home load failed", error);
     } finally {
       setLoading(false);
     }
@@ -270,59 +285,109 @@ export default function GuestApp() {
     );
   }
 
+  if (!home && loadError) {
+    return (
+      <main className="guest-app-page guest-app-error">
+        <section className="guest-app-error-card" role="alert">
+          <span className="guest-app-error-icon"><RefreshCw size={22} /></span>
+          <p className="guest-app-eyebrow">GUEST SERVICES</p>
+          <h1>We couldn&apos;t load your stay</h1>
+          <p>{loadError}</p>
+          <div className="guest-app-error-actions">
+            <button className="guest-app-signin-button" type="button" onClick={() => { setLoading(true); void load(); }}>
+              <RefreshCw size={16} /> Try again
+            </button>
+            <Link className="guest-app-secondary-link" href="/track">Track a booking</Link>
+          </div>
+        </section>
+      </main>
+    );
+  }
+
   if (!home) {
     return (
-      <main className="guest-app-page min-h-screen bg-[var(--ivory)] px-4 py-10">
-        <div className="mx-auto max-w-md space-y-4">
-          <div className="rounded-xl border border-[var(--line)] bg-white p-6 shadow-sm">
-          <p className="text-[11px] font-black tracking-widest text-[var(--orange-deep)]">SUNRISE MOTEL</p>
-          <h1 className="mt-2 text-2xl font-bold">Your room, in your pocket</h1>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            See your room number, follow your room bill, order food to your room and message the front desk.
-          </p>
+      <main className="guest-app-page guest-app-welcome">
+        <div className="guest-app-welcome-shell">
+          <header className="guest-app-welcome-header">
+            <Link href="/" className="guest-app-welcome-brand" aria-label="Sunrise Motel home">
+              <SunriseEmblem size={40} animated />
+              <span><strong>Sunrise Motel</strong><small>Guest services · Area 5, Lilongwe</small></span>
+            </Link>
+            <a className="guest-app-call-link" href="tel:+265998688332"><Phone size={15} /> Call the front desk</a>
+          </header>
 
-          {/* Accounts are invitation-only; the desk creates a guest account after check-in. */}
-          <div className="mt-4 rounded border border-[var(--line)] bg-[var(--ivory)] p-3 text-xs text-[var(--muted)]">
-            <p className="font-semibold text-[var(--ink)]">Guest accounts are by invitation</p>
-            <p className="mt-1">
-              After check-in, the front desk can capture your email and send your secure account setup link.
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
+          <div className="guest-app-welcome-layout">
+            <section className="guest-app-welcome-hero" aria-labelledby="guest-app-welcome-title">
+              <p className="guest-app-eyebrow"><Sparkles size={14} /> YOUR STAY, CONNECTED</p>
+              <h1 id="guest-app-welcome-title">More comfort.<br /><span>Less to think about.</span></h1>
+              <p className="guest-app-welcome-intro">
+                Your private guest space keeps the important details in one place, from room information to messages from our team.
+              </p>
+              <ul className="guest-app-feature-grid" aria-label="Guest app features">
+                <li className="guest-app-feature-card">
+                  <span className="guest-app-feature-icon"><BedDouble size={18} /></span>
+                  <span><strong>Your stay</strong><small>Room details, dates and check-out information.</small></span>
+                </li>
+                <li className="guest-app-feature-card">
+                  <span className="guest-app-feature-icon"><UtensilsCrossed size={18} /></span>
+                  <span><strong>Food &amp; room service</strong><small>Browse the menu and follow your order.</small></span>
+                </li>
+                <li className="guest-app-feature-card">
+                  <span className="guest-app-feature-icon"><CreditCard size={18} /></span>
+                  <span><strong>Room bill</strong><small>Review charges and available invoices.</small></span>
+                </li>
+                <li className="guest-app-feature-card">
+                  <span className="guest-app-feature-icon"><MessageSquare size={18} /></span>
+                  <span><strong>Help from the desk</strong><small>Send a message or request a service.</small></span>
+                </li>
+              </ul>
+            </section>
+
+            <aside className="guest-app-access-card" aria-labelledby="guest-app-access-title">
+              <span className="guest-app-access-label"><ShieldCheck size={15} /> PRIVATE GUEST ACCESS</span>
+              <h2 id="guest-app-access-title">Access your guest account</h2>
+              <p>
+                Guest accounts are created by the front desk after check-in. Ask for a secure setup link sent to your email.
+              </p>
               <button
-                className="admin-btn admin-btn-primary"
+                className="guest-app-signin-button"
                 type="button"
                 onClick={() => {
                   setSignInError("");
                   setAuthOpen(true);
                 }}
               >
-                Sign in
+                Sign in to your stay <ArrowRight size={16} />
               </button>
               <a
-                className="admin-btn"
-                href={`https://wa.me/265998688332?text=${encodeURIComponent("Hello Sunrise Motel, I would like a guest app account please.")}`}
+                className="guest-app-contact-button"
+                href={`https://wa.me/265998688332?text=${encodeURIComponent("Hello Sunrise Motel, I would like help accessing guest services.")}`}
                 target="_blank"
                 rel="noreferrer"
               >
-                Ask the front desk
+                <MessageCircle size={16} /> Ask the front desk on WhatsApp
               </a>
-            </div>
+              <div className="guest-app-invitation-note">
+                <strong>Invitation only</strong>
+                <span>There is no public sign-up. The front desk can help after you check in.</span>
+              </div>
+            </aside>
           </div>
 
-          <div className="mt-3 flex flex-wrap gap-2">
-            <a className="admin-btn" href="/track">
-              Track a booking
-            </a>
-            {/* This used to be a link to /download. It opens the install popup on the
-                spot now — Install now or Not now, and no screen in between. */}
-            <InstallAppButton label="Get the app" />
-          </div>
-          <p className="mt-3 text-xs text-[var(--muted)]">
-            You never need the app to stay with us: track your booking with your reference and phone number, order by
-            phone, and settle at the desk. Anyone in the room can also scan the card on the nightstand — no account at
-            all.
-          </p>
-        </div>
+          <section className="guest-app-alternative-actions" aria-label="Other ways to access guest services">
+            <Link className="guest-app-option-card" href="/track">
+              <Search size={18} />
+              <span><strong>Track a booking</strong><small>Use your reference and phone number — no sign-in needed.</small></span>
+              <ArrowRight size={16} />
+            </Link>
+            <Link className="guest-app-option-card" href="/room">
+              <BedDouble size={18} />
+              <span><strong>Room services</strong><small>Use the QR card or room number and key-sleeve PIN.</small></span>
+              <ArrowRight size={16} />
+            </Link>
+            <InstallAppButton label="Install the app" className="guest-app-install-button" />
+          </section>
+          <p className="guest-app-welcome-note">No installation is required. You can use these services in your browser or ask our team for help.</p>
         </div>
 
         {/* THE SIGN-IN / CREATE-ACCOUNT POPUP */}
@@ -417,7 +482,7 @@ export default function GuestApp() {
         </div>
         <p className="mx-auto mt-1 max-w-3xl text-right text-[11px] text-[var(--muted)]">
           {home.stay
-            ? `${home.stay.checkIn} → ${home.stay.checkOut} · ${home.stay.nightsRemaining} night(s) remaining`
+            ? `${home.stay.checkIn} → ${home.stay.checkOut} · ${home.stay.nightsRemaining} ${home.stay.nightsRemaining === 1 ? "night" : "nights"} remaining`
             : "Ask the desk to link your stay"}
         </p>
       </header>
@@ -458,17 +523,17 @@ export default function GuestApp() {
 
             {home.stay && (
               <>
-                <section className="rounded-xl border border-[var(--line)] bg-white p-4">
+                <section className="guest-stay-summary rounded-xl border border-[var(--line)] bg-white p-4" aria-label="Current stay summary">
                   <div className="flex items-start justify-between gap-3">
                     <div>
                       <p className="text-xs uppercase tracking-wide text-[var(--muted)]">Your room</p>
                       <p className="text-4xl font-black">{home.stay.roomNumber ?? "—"}</p>
                       <p className="text-sm text-[var(--muted)]">
-                        {home.stay.roomType} · {home.stay.nights} night(s) · {home.stay.adults} adult(s)
-                        {home.stay.children ? ` · ${home.stay.children} child(ren)` : ""}
+                        {home.stay.roomType} · {home.stay.nights} {home.stay.nights === 1 ? "night" : "nights"} · {home.stay.adults} {home.stay.adults === 1 ? "adult" : "adults"}
+                        {home.stay.children ? ` · ${home.stay.children} ${home.stay.children === 1 ? "child" : "children"}` : ""}
                       </p>
                     </div>
-                    <div className="text-right">
+                    <div className="guest-stay-balance text-right">
                       <p className="text-xs uppercase tracking-wide text-[var(--muted)]">Room bill so far</p>
                       <p className="text-2xl font-bold">{money(home.folio.total)}</p>
                       <p className="text-xs text-[var(--muted)]">
@@ -476,7 +541,7 @@ export default function GuestApp() {
                       </p>
                     </div>
                   </div>
-                  <div className="mt-3 grid gap-2 text-xs text-[var(--muted)] sm:grid-cols-2">
+                  <div className="guest-stay-facts mt-3 grid gap-2 text-xs text-[var(--muted)] sm:grid-cols-2">
                     <p>Check-out by 10:00 on {home.stay.checkOut}</p>
                     <p>Starlink Wi-Fi: Sunrise-Guest · password at reception</p>
                     <p>Reference {home.stay.reference}</p>
@@ -488,8 +553,26 @@ export default function GuestApp() {
                   </div>
                 </section>
 
+                <section className="guest-app-quick-actions" aria-label="Quick actions">
+                  <button className="guest-app-action-card" type="button" onClick={() => setTab("order")}>
+                    <span className="guest-app-action-icon"><UtensilsCrossed size={17} /></span>
+                    <span><strong>Order food</strong><small>Browse the menu and order</small></span>
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                  <button className="guest-app-action-card" type="button" onClick={() => setTab("requests")}>
+                    <span className="guest-app-action-icon"><Bell size={17} /></span>
+                    <span><strong>Request a service</strong><small>Towels, cleaning or assistance</small></span>
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                  <button className="guest-app-action-card" type="button" onClick={() => setTab("messages")}>
+                    <span className="guest-app-action-icon"><MessageSquare size={17} /></span>
+                    <span><strong>Message the desk</strong><small>Get help from our team</small></span>
+                    <ArrowRight size={15} aria-hidden="true" />
+                  </button>
+                </section>
+
                 <section className="grid gap-3 sm:grid-cols-3">
-                  <Stat label="Orders placed" value={`${home.orders.length}`} detail="tap Orders to reorder" />
+                  <Stat label="Orders placed" value={`${home.orders.length}`} detail="Your order history" />
                   <Stat
                     label="Open requests"
                     value={`${home.requests.filter((r) => r.status !== "done").length}`}

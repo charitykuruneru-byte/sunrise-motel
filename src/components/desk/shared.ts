@@ -1,9 +1,10 @@
 // Shared helpers and types for the v2 front-desk console (/desk).
+import { adminFetch } from "@/lib/admin-action-client";
 
 export const money = (v: number | null | undefined) => `MWK ${Math.round(v ?? 0).toLocaleString("en-US")}`;
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(url, {
+  const response = await adminFetch(url, {
     ...init,
     headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) },
   });

@@ -6,6 +6,7 @@ import { nightAuditTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
 import { computeNightAudit } from "@/lib/night-audit";
 import { isManagerRole, readSession } from "@/lib/staff-auth";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { malawiDatePart } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -56,6 +57,7 @@ export async function POST(request: Request) {
       .onConflictDoUpdate({ target: nightAuditTable.auditDate, set: values })
       .returning();
 
+    revalidateLiveContent();
     await logAudit({
       action: "NIGHT_AUDIT_RUN",
       entity: "night_audit",

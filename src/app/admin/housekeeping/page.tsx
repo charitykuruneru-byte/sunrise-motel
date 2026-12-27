@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { adminFetch as fetch } from "@/lib/admin-action-client";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { CheckCircle2, Loader2, RefreshCw, Shield, Wrench } from "lucide-react";
 import { AdminPageFrame } from "@/components/admin/admin-navigation";
 
@@ -28,6 +30,16 @@ const COLUMNS = [
 ] as const;
 
 export default function HousekeepingPage() {
+  return (
+    <Suspense fallback={<AdminPageFrame><main className="manager-tool-page">Loading housekeeping…</main></AdminPageFrame>}>
+      <HousekeepingPageContent />
+    </Suspense>
+  );
+}
+
+function HousekeepingPageContent() {
+  const searchParams = useSearchParams();
+  const view = searchParams.get("view") === "task-queue" ? "task-queue" : "room-board";
   const [rooms, setRooms] = useState<Room[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [busy, setBusy] = useState(false);
@@ -82,14 +94,15 @@ export default function HousekeepingPage() {
   };
 
   return (
-    <AdminPageFrame>
+    <AdminPageFrame managementSubsection={view}>
     <div className="sunrise-app-root">
       <main className="manager-tool-page" style={{ maxWidth: 1200, margin: "0 auto", padding: "32px 16px 96px" }}>
         <span className="eyebrow"><span className="eyebrow-line" /> HOUSEKEEPING</span>
-        <h1 className="hero-headline" style={{ marginTop: 8 }}>Who is cleaning what, right now.</h1>
+        <h1 className="hero-headline" style={{ marginTop: 8 }}>{view === "task-queue" ? "Open housekeeping tasks" : "Room status board"}</h1>
         <p className="hero-description">
-          A room sits in the column that matches its real state. Move it and the desk sees the same thing —
-          there is no second copy of the truth to keep in step.
+          {view === "task-queue"
+            ? "Prioritized work orders across rooms. Close completed tasks here and the room board updates from the same live record."
+            : "Rooms sit in the column that matches their real state. Move one and the desk sees the same thing — there is no second copy of the truth."}
         </p>
 
         {error ? <div className="booking-error-banner" style={{ marginTop: 16 }}><Shield size={14} /><span>{error}</span></div> : null}
@@ -102,6 +115,37 @@ export default function HousekeepingPage() {
           </button>
         </div>
 
+        {view === "task-queue" ? (
+          <section className="manager-board-column" aria-label="Open work orders" style={{ marginTop: 14, border: "1px solid var(--line)", borderRadius: 16, padding: 14, background: "rgba(255,255,255,0.6)" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 12 }}>
+              <strong>Work queue</strong>
+              <small>{tasks.length} open</small>
+            </div>
+            <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+              {tasks.map((task) => (
+                <article key={task.id} className="manager-board-room" style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", alignItems: "center", gap: 12, border: "1px solid var(--line)", borderRadius: 12, padding: 12, background: "#fff" }}>
+                  <div>
+                    <strong>Room {task.roomNumber} · {task.kind.replace(/_/g, " ")}</strong>
+                    <small style={{ display: "block", marginTop: 4, opacity: 0.75 }}>
+                      {task.priority !== "normal" ? `${task.priority} priority · ` : ""}
+                      {task.status.replace(/_/g, " ")}
+                      {task.assignedTo ? ` · assigned to ${task.assignedTo}` : " · unassigned"}
+                    </small>
+                    {task.note ? <small style={{ display: "block", marginTop: 4, opacity: 0.75 }}>{task.note}</small> : null}
+                    <small style={{ display: "block", marginTop: 4, opacity: 0.65 }}>
+                      {task.requestedByLabel ? `Requested by ${task.requestedByLabel} · ` : ""}
+                      {new Date(task.createdAt).toLocaleString()}
+                    </small>
+                  </div>
+                  <button className="btn-action" type="button" disabled={busy} onClick={() => void call("PATCH", { taskId: task.id, status: "done" }, `Task for ${task.roomNumber} closed.`)}>
+                    <CheckCircle2 size={13} /> Mark done
+                  </button>
+                </article>
+              ))}
+              {tasks.length === 0 ? <p className="empty-state">No open housekeeping tasks.</p> : null}
+            </div>
+          </section>
+        ) : (
         <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: 14 }}>
           {COLUMNS.map((column) => {
             const columnRooms = rooms.filter((room) => columnOf(room) === column.key);
@@ -161,6 +205,7 @@ export default function HousekeepingPage() {
             );
           })}
         </div>
+        )}
       </main>
     </div>
     </AdminPageFrame>

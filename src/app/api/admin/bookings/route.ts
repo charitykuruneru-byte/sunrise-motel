@@ -5,7 +5,7 @@ import { logBookingEvent } from "@/lib/booking-events";
 import { clientIp, logAudit } from "@/lib/audit";
 import { buildInvoicePdf, parseExtras } from "@/lib/invoice-pdf";
 import { publicBaseUrl, sendInvoiceEmail } from "@/lib/mail";
-import { isSuperAdminRole, readSession } from "@/lib/staff-auth";
+import { isManagerRole, isSuperAdminRole, readSession } from "@/lib/staff-auth";
 import { nowDate } from "@/lib/time";
 import { asc, desc, eq, ilike, or } from "drizzle-orm";
 import { revalidateLiveContent } from "@/lib/revalidate";
@@ -15,6 +15,8 @@ export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   try {
+    const actor = await readSession(request);
+    if (!actor) return NextResponse.json({ error: "Manager access required." }, { status: 401 });
     const { searchParams } = new URL(request.url);
     const reference = searchParams.get("reference")?.trim().toUpperCase();
     const q = searchParams.get("q")?.trim();
@@ -45,6 +47,7 @@ export async function GET(request: Request) {
 export async function PATCH(request: Request) {
   const actor = await readSession(request);
   if (!actor) return NextResponse.json({ error: "Please sign in." }, { status: 401 });
+  if (!isManagerRole(actor.role)) return NextResponse.json({ error: "Manager access required." }, { status: 403 });
   const actorLabel = `${actor.staffCode} — ${actor.name}`;
   try {
     const body = (await request.json()) as {
@@ -64,21 +67,6 @@ export async function PATCH(request: Request) {
 
     const [booking] = await db.select().from(bookings).where(eq(bookings.id, body.id)).limit(1);
     if (!booking) return NextResponse.json({ error: "Booking not found." }, { status: 404 });
-
-    // Staff may only approve/confirm/cancel/follow-up + view. Room/staff
-    // assignment, payments and deletes stay admin-only.
-    const staffOnlyAction =
-      body.action === "approve" || body.action === "confirm" || body.action === "cancel" || body.action === "follow_up" ||
-      (body.status && ["confirmed", "cancelled"].includes(body.status) && !body.assignedRoom && body.amountPaid === undefined && body.assignedStaffId === undefined);
-    if (actor.role === "staff") {
-      const wantsAdminField =
-        body.assignedRoom !== undefined || body.assignedStaffId !== undefined || body.amountPaid !== undefined ||
-        (body.status && !["confirmed", "cancelled"].includes(body.status)) ||
-        body.action === "email_invoice";
-      if (wantsAdminField && !staffOnlyAction) {
-        return NextResponse.json({ error: "Staff can only approve / confirm / cancel / follow-up bookings." }, { status: 403 });
-      }
-    }
 
     if (body.action === "approve" || body.action === "confirm") {
       body.status = "confirmed";
@@ -104,12 +92,13 @@ export async function PATCH(request: Request) {
     if (body.action === "email_invoice") {
       const email = (body.recipientEmail || booking.email || "").trim();
       if (!email) return NextResponse.json({ error: "This guest has no email address. Add one or share the PDF via WhatsApp." }, { status: 400 });
+      const [invoice] = await db.select().from(invoicesTable).where(eq(invoicesTable.bookingId, booking.id)).limit(1);
 
       const pdf = await buildInvoicePdf({
         invoiceNumber: booking.invoiceNumber || `INV-${booking.reference}`,
         reference: booking.reference,
         status: booking.status,
-        issueDate: new Date(booking.createdAt),
+        issueDate: invoice?.issuedAt ?? booking.createdAt,
         guestName: booking.guestName,
         phone: booking.phone,
         email,

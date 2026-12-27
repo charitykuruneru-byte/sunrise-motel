@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { expensesTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { isManagerRole, readSession } from "@/lib/staff-auth";
 
 export const dynamic = "force-dynamic";
@@ -41,6 +42,8 @@ export async function POST(request: Request) {
       category?: string;
       description?: string;
       amount?: number | string;
+      vatAmount?: number | string;
+      vatInvoiceNumber?: string;
       paidTo?: string;
       method?: string;
       receiptUrl?: string;
@@ -49,11 +52,22 @@ export async function POST(request: Request) {
     };
     const description = (body.description ?? "").trim();
     const amount = Math.round(Number(body.amount) || 0);
+    const vatAmount = Number(body.vatAmount ?? 0);
+    const vatInvoiceNumber = (body.vatInvoiceNumber ?? "").trim();
     const spentOn = (body.spentOn ?? "").trim();
     const category = CATEGORIES.includes(body.category ?? "") ? (body.category as string) : "other";
     const method = METHODS.includes(body.method ?? "") ? (body.method as string) : "cash";
     if (description.length < 2) return NextResponse.json({ error: "Describe what the money was spent on." }, { status: 400 });
     if (amount <= 0) return NextResponse.json({ error: "Enter an amount greater than zero." }, { status: 400 });
+    if (!Number.isSafeInteger(vatAmount) || vatAmount < 0 || vatAmount > amount) {
+      return NextResponse.json({ error: "Enter a whole-number VAT amount between zero and the expense amount." }, { status: 400 });
+    }
+    if (vatAmount > 0 && !vatInvoiceNumber) {
+      return NextResponse.json({ error: "Add the supplier tax-invoice number before claiming input VAT." }, { status: 400 });
+    }
+    if (vatInvoiceNumber.length > 96) {
+      return NextResponse.json({ error: "The supplier tax-invoice number must be 96 characters or fewer." }, { status: 400 });
+    }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(spentOn)) return NextResponse.json({ error: "Pick the date the money was spent (YYYY-MM-DD)." }, { status: 400 });
 
     const [row] = await db
@@ -63,6 +77,8 @@ export async function POST(request: Request) {
         category,
         description,
         amount,
+        vatAmount,
+        vatInvoiceNumber: vatInvoiceNumber || null,
         paidTo: (body.paidTo ?? "").trim() || null,
         method,
         receiptUrl: (body.receiptUrl ?? "").trim() || null,
@@ -73,6 +89,7 @@ export async function POST(request: Request) {
       })
       .returning();
 
+    revalidateLiveContent();
     await logAudit({
       action: "EXPENSE_RECORDED",
       entity: "expense",
@@ -84,7 +101,7 @@ export async function POST(request: Request) {
       actorEmail: user.email,
       actorRole: user.role,
       ip: clientIp(request),
-      metadata: { category, amount, method, spentOn },
+      metadata: { category, amount, vatAmount, vatInvoiceNumber: vatInvoiceNumber || null, method, spentOn },
     });
 
     return NextResponse.json({ success: true, expense: row }, { status: 201 });
@@ -104,6 +121,7 @@ export async function DELETE(request: Request) {
   const [row] = await db.select().from(expensesTable).where(eq(expensesTable.id, id)).limit(1);
   if (!row) return NextResponse.json({ error: "Expense not found." }, { status: 404 });
   await db.delete(expensesTable).where(eq(expensesTable.id, id));
+  revalidateLiveContent();
   await logAudit({
     action: "EXPENSE_DELETED",
     entity: "expense",

@@ -1,24 +1,76 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { bookings, invoicesTable } from "@/db/schema";
-import { buildInvoicePdf, parseExtras } from "@/lib/invoice-pdf";
-import { eq } from "drizzle-orm";
+import { buildInvoicePdf, parseExtras, parseInvoiceLineItems, quoteRequestIdFromInvoiceLines } from "@/lib/invoice-pdf";
+import { eq, or } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(_request: Request, context: { params: Promise<{ reference: string }> }) {
   try {
     const { reference } = await context.params;
-    const ref = decodeURIComponent(reference).trim().toUpperCase();
+    const rawReference = decodeURIComponent(reference).trim();
+    const ref = rawReference.toUpperCase();
     const [booking] = await db.select().from(bookings).where(eq(bookings.reference, ref)).limit(1);
-    if (!booking) return NextResponse.json({ error: `No booking found for reference ${ref}.` }, { status: 404 });
+    if (!booking) {
+      const [standaloneInvoice] = await db.select().from(invoicesTable)
+        .where(or(eq(invoicesTable.bookingRef, ref), eq(invoicesTable.invoiceNumber, ref), eq(invoicesTable.id, rawReference)))
+        .limit(1);
+      if (!standaloneInvoice) return NextResponse.json({ error: `No invoice found for reference ${ref}.` }, { status: 404 });
+      const quoteRequestId = quoteRequestIdFromInvoiceLines(standaloneInvoice.lineItemsJson);
+      const quoteLineItems = quoteRequestId
+        ? parseInvoiceLineItems(standaloneInvoice.lineItemsJson)
+        : undefined;
+      const pdf = await buildInvoicePdf({
+        invoiceNumber: standaloneInvoice.invoiceNumber,
+        reference: standaloneInvoice.bookingRef,
+        referenceLabel: quoteRequestId ? "Quote Ref" : undefined,
+        status: standaloneInvoice.status,
+        issueDate: standaloneInvoice.issuedAt,
+        guestName: standaloneInvoice.guestName,
+        phone: standaloneInvoice.guestPhone ?? "",
+        email: standaloneInvoice.guestEmail,
+        roomType: standaloneInvoice.roomType,
+        checkIn: standaloneInvoice.checkIn,
+        checkOut: standaloneInvoice.checkOut,
+        nights: standaloneInvoice.nights,
+        adults: 0,
+        children: 0,
+        guestCount: quoteLineItems?.reduce((sum, item) => sum + (item.guestCount ?? 0), 0),
+        nightlyRate: standaloneInvoice.nights > 0 ? Math.round(standaloneInvoice.subtotal / standaloneInvoice.nights) : 0,
+        staySummary: quoteLineItems
+          ? `${standaloneInvoice.nights} night${standaloneInvoice.nights === 1 ? "" : "s"} · ${quoteLineItems.reduce((sum, item) => sum + (item.roomCount ?? 0), 0)} rooms`
+          : undefined,
+        roomSubtotal: standaloneInvoice.subtotal,
+        extrasTotal: standaloneInvoice.extrasTotal,
+        extras: parseExtras(standaloneInvoice.lineItemsJson),
+        taxAmount: standaloneInvoice.taxAmount,
+        taxRateBp: standaloneInvoice.taxRateBp,
+        taxInclusive: standaloneInvoice.taxInclusive,
+        totalAmount: standaloneInvoice.totalAmount,
+        amountPaid: standaloneInvoice.amountPaid,
+        lineItems: quoteLineItems,
+        paymentHeading: quoteRequestId ? "PAYMENT OPTIONS (PRO-FORMA ONLY)" : undefined,
+        paymentNote: quoteRequestId
+          ? "This pro-forma does not confirm or hold rooms. Availability and final booking terms must be confirmed by Sunrise Motel before payment."
+          : undefined,
+      });
+      return new Response(Buffer.from(pdf), {
+        status: 200,
+        headers: {
+          "Content-Type": "application/pdf",
+          "Content-Disposition": `attachment; filename="${standaloneInvoice.invoiceNumber}-sunrise-motel.pdf"`,
+          "Cache-Control": "no-store",
+        },
+      });
+    }
     const [invoice] = await db.select().from(invoicesTable).where(eq(invoicesTable.bookingId, booking.id)).limit(1);
 
     const pdf = await buildInvoicePdf({
       invoiceNumber: booking.invoiceNumber || `INV-${booking.reference}`,
       reference: booking.reference,
       status: booking.status,
-      issueDate: new Date(booking.createdAt),
+      issueDate: invoice?.issuedAt ?? booking.createdAt,
       guestName: booking.guestName,
       phone: booking.phone,
       email: booking.email,

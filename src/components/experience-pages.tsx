@@ -113,7 +113,7 @@ function addDays(iso: string, days: number) {
 // ---------------- SHARED LAYOUT FRAME ----------------
 export function PageFrame({ children, active }: { children: ReactNode; active: string }) {
   return (
-    <div className="sunrise-app-root">
+    <div className="sunrise-app-root" data-page={active.toLowerCase()}>
       {/* ONE navigation for the whole site (addendum "navigation & image standards",
           Part 2.6: "Manager portal is a text link, never a button" and "relative links
           only"). Every inner page uses the same three tiers as the home page, so a

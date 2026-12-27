@@ -1,6 +1,8 @@
 "use client";
 
-import { FormEvent, useState } from "react";
+import { adminFetch as fetch } from "@/lib/admin-action-client";
+import { FormEvent, Suspense, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { ArrowUpRight, BellRing, CheckCircle2, History, RotateCcw, Send, ShieldCheck, Smartphone, Sparkles } from "lucide-react";
 import ImageUploader from "@/components/ImageUploader";
 import { AdminPageFrame } from "@/components/admin/admin-navigation";
@@ -10,6 +12,17 @@ type SendState = { tone: "idle" | "ok" | "warn" | "err"; text: string; count?: n
 // New admin page: broadcast a push notification to ALL installed apps
 // via POST /api/admin/send-notification (FCM topic "all_users").
 export default function NotificationsAdminPage() {
+  return (
+    <Suspense fallback={<AdminPageFrame><main className="notification-main">Loading notification tools…</main></AdminPageFrame>}>
+      <NotificationsAdminPageContent />
+    </Suspense>
+  );
+}
+
+function NotificationsAdminPageContent() {
+  const searchParams = useSearchParams();
+  const requestedView = searchParams.get("view");
+  const view = requestedView === "delivery" || requestedView === "availability" ? requestedView : "broadcast";
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
   const [url, setUrl] = useState("/unwind");
@@ -168,7 +181,7 @@ export default function NotificationsAdminPage() {
   }
 
   return (
-    <AdminPageFrame>
+    <AdminPageFrame managementSubsection={view}>
     <div className="sunrise-app-root">
       <style jsx global>{`
         .notification-page main.notification-main { max-width: 1320px; }
@@ -217,7 +230,7 @@ export default function NotificationsAdminPage() {
         .notification-tool-copy small { color: var(--muted); font-size: 11px; line-height: 1.45; }
         .notification-helper { margin-top: 12px; padding: 12px 13px; border-radius: 12px; background: #f8f5f0; color: var(--muted); font-size: 11px; line-height: 1.55; }
         .notification-send-button { width: 100%; min-height: 48px; justify-content: center; margin-top: 14px; border-radius: 999px; font-weight: 750; }
-        .notification-result { display: flex; align-items: flex-start; gap: 10px; padding: 13px; border: 1px solid rgba(23,21,19,.1); border-radius: 13px; background: #fbf9f6; color: var(--ink); font-size: 13px; line-height: 1.5; }
+        .notification-result { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 18px; padding: 13px; border: 1px solid rgba(23,21,19,.1); border-radius: 13px; background: #fbf9f6; color: var(--ink); font-size: 13px; line-height: 1.5; }
         .notification-result[data-tone="ok"] { border-color: rgba(82,106,87,.25); background: var(--sage-light); color: #304a36; }
         .notification-result[data-tone="warn"] { border-color: rgba(178,106,0,.22); background: #fff6e7; color: #774800; }
         .notification-result[data-tone="err"] { border-color: rgba(179,38,30,.22); background: #fcebea; color: #84251f; }
@@ -229,6 +242,7 @@ export default function NotificationsAdminPage() {
         .notification-compose-actions { display: grid; gap: 9px; margin-top: 16px; }
         .notification-compose-actions .admin-btn { width: 100%; justify-content: center; }
         .notification-send-button:disabled { cursor: not-allowed; opacity: .56; box-shadow: none; }
+        .notification-layout-single { grid-template-columns: minmax(0, 1fr); }
         @media (max-width: 920px) { .notification-layout { grid-template-columns: minmax(0, 1fr); } }
         @media (max-width: 760px) {
           .notification-hero { align-items: flex-start; flex-direction: column; gap: 12px; }
@@ -248,13 +262,19 @@ export default function NotificationsAdminPage() {
         <section className="notification-hero">
           <div className="notification-hero-copy">
             <span className="eyebrow"><span className="eyebrow-line" /> APP PUSH</span>
-            <h1>Notify all app users.</h1>
-            <p>Compose a clear update, preview it as a phone notification, then send it to installed Sunrise Motel apps.</p>
+            <h1>{view === "delivery" ? "Check notification delivery." : view === "availability" ? "Send the availability alert." : "Notify all app users."}</h1>
+            <p>{view === "delivery" ? "Validate Firebase configuration and test web-push delivery without sending a broadcast to every app user." : view === "availability" ? "Send the daily rooms-free-tonight digest to subscribed devices and confirm how many guests received it." : "Compose a clear update, preview it as a phone notification, then send it to installed Sunrise Motel apps."}</p>
           </div>
-          <span className="notification-status-pill"><ShieldCheck size={15} /> Manager-only broadcast</span>
+          <span className="notification-status-pill"><ShieldCheck size={15} /> {view === "broadcast" ? "Manager-only broadcast" : "Manager-only tools"}</span>
         </section>
-        <div className="notification-layout">
-        <form onSubmit={submit} className="notification-compose">
+        {state.tone !== "idle" && (
+          <div className="notification-result" role={state.tone === "err" ? "alert" : "status"} data-tone={state.tone}>
+            {state.tone === "ok" ? <CheckCircle2 size={17} /> : state.tone === "err" ? <ShieldCheck size={17} /> : <BellRing size={17} />}
+            <span>{state.text}</span>
+          </div>
+        )}
+        {view !== "availability" ? <div className={`notification-layout ${view === "delivery" ? "notification-layout-single" : ""}`}>
+        {view === "broadcast" ? <form onSubmit={submit} className="notification-compose">
           <div className="notification-section-title">Compose broadcast</div>
           <label className="form-input-label">
             <span className="notification-field-heading">Title <span className="notification-field-count">{title.length}/80</span></span>
@@ -275,12 +295,6 @@ export default function NotificationsAdminPage() {
               <ImageUploader currentImage={imageUrl || null} onUploadComplete={(u) => setImageUrl(u)} />
             </label>
           </div>
-          {state.tone !== "idle" && (
-            <div className="notification-result" role={state.tone === "err" ? "alert" : "status"} data-tone={state.tone}>
-              {state.tone === "ok" ? <CheckCircle2 size={17} /> : state.tone === "err" ? <ShieldCheck size={17} /> : <BellRing size={17} />}
-              <span>{state.text}</span>
-            </div>
-          )}
           {broadcastSent && (
             <section className="notification-follow-up" aria-live="polite">
               <h3><CheckCircle2 size={17} /> Broadcast sent</h3>
@@ -294,10 +308,10 @@ export default function NotificationsAdminPage() {
           <button type="submit" className="admin-btn admin-btn-primary notification-send-button" disabled={busy || testing || !title.trim() || !body.trim()}>
             <Send size={15} /> {busy ? "Sending broadcast…" : "Send to All App Users"}
           </button>
-        </form>
+        </form> : null}
         <aside className="notification-side-card">
-          <div className="notification-section-title">Preview &amp; delivery tools</div>
-          <div className="notification-preview">
+          <div className="notification-section-title">{view === "broadcast" ? "Guest preview" : "Delivery tests"}</div>
+          {view === "broadcast" ? <div className="notification-preview">
             <div className="notification-preview-label">PHONE PREVIEW · SUNRISE MOTEL</div>
             <div className="notification-preview-content">
               <img src="/icon-192.png" alt="" width={42} height={42} />
@@ -308,8 +322,8 @@ export default function NotificationsAdminPage() {
               </div>
             </div>
             {imageUrl && <img className="notification-preview-image" src={imageUrl} alt="Notification poster preview" />}
-          </div>
-          <div className="notification-tool-list">
+          </div> : null}
+          {view === "delivery" ? <div className="notification-tool-list">
             <button type="button" className="notification-tool" onClick={testConfig} disabled={busy || testing}>
               <span className="notification-tool-icon"><ShieldCheck size={16} /></span>
               <span className="notification-tool-copy"><strong>{testing ? "Checking configuration…" : "Check Firebase configuration"}</strong><small>Validate the topic and credentials without notifying anyone.</small></span>
@@ -318,14 +332,21 @@ export default function NotificationsAdminPage() {
               <span className="notification-tool-icon"><Smartphone size={16} /></span>
               <span className="notification-tool-copy"><strong>{webPushBusy ? "Sending web push test…" : "Send web push test"}</strong><small>Send a delivery test to subscribed browsers and installed web apps.</small></span>
             </button>
-            <button type="button" className="notification-tool" onClick={sendDigest} disabled={busy || testing || digestBusy}>
-              <span className="notification-tool-icon"><Sparkles size={16} /></span>
-              <span className="notification-tool-copy"><strong>{digestBusy ? "Sending availability alert…" : "Send tonight’s availability alert"}</strong><small>Notify subscribers about rooms available tonight.</small></span>
-            </button>
-          </div>
-          <p className="notification-helper">The availability alert normally runs at 16:00 Malawi time when availability changes. Sending it here runs it manually. Publishing an activity post can also alert subscribers automatically.</p>
+          </div> : null}
+          {view === "delivery" ? <p className="notification-helper">Firebase configuration check is a dry run; the web-push test sends only a test to subscribed manager devices. Neither action broadcasts this message to all app users.</p> : null}
         </aside>
-        </div>
+        </div> : (
+          <section className="notification-side-card notification-availability-card">
+            <div className="notification-section-title">Rooms free tonight</div>
+            <p className="notification-helper">The availability digest normally runs at 16:00 Malawi time. Sending it here runs it manually and reports delivery counts. Publishing an activity post can also alert subscribers automatically.</p>
+            <div className="notification-tool-list">
+              <button type="button" className="notification-tool" onClick={sendDigest} disabled={busy || testing || digestBusy}>
+                <span className="notification-tool-icon"><Sparkles size={16} /></span>
+                <span className="notification-tool-copy"><strong>{digestBusy ? "Sending availability alert…" : "Send tonight’s availability alert"}</strong><small>Notify subscribed devices about rooms available tonight.</small></span>
+              </button>
+            </div>
+          </section>
+        )}
       </main>
     </div>
     </AdminPageFrame>

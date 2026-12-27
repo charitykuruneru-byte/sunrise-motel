@@ -95,13 +95,13 @@ const initialsOf = (value: string | null) =>
     .map((word) => word.charAt(0).toUpperCase())
     .join("") || "?";
 
-export default function AuditLogViewer() {
+export default function AuditLogViewer({ initialFamily = "all" }: { initialFamily?: string }) {
   const [entries, setEntries] = useState<Entry[]>([]);
   const [stats, setStats] = useState<Stats>(EMPTY);
   const [q, setQ] = useState("");
   const [actor, setActor] = useState("");
   const [action, setAction] = useState("");
-  const [family, setFamily] = useState("all");
+  const [family, setFamily] = useState(initialFamily);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
   const [loading, setLoading] = useState(true);

@@ -4,24 +4,16 @@ import Link from "next/link";
 import {
   AlertTriangle,
   BedDouble,
-  BellRing,
   CheckCircle2,
   ChevronDown,
-  ChefHat,
-  CreditCard,
   Key,
   Loader2,
   LogOut,
-  MessageSquare,
   RefreshCw,
-  Star,
-  QrCode,
   Receipt,
-  Users,
-  UtensilsCrossed,
-  Wrench,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { DESK_NAV_GROUPS, DESK_TABS, type DeskTab } from "@/lib/desk-navigation";
 import DeskGuests from "./desk-guests";
 import DeskIssues from "./desk-issues";
 import DeskMenu from "./desk-menu";
@@ -32,8 +24,6 @@ import DeskRoomAccess from "./desk-roomaccess";
 import DeskRooms from "./desk-rooms";
 import DeskTasks from "./desk-tasks";
 import { ageLabel, api, BTN, BTN_PRIMARY, CARD, money } from "./shared";
-
-type Tab = "today" | "rooms" | "access" | "orders" | "issues" | "tasks" | "menu" | "money" | "guests" | "reviews";
 
 export type RoomSummary = {
   id: string;
@@ -108,26 +98,7 @@ type Overview = {
 
 type SessionUser = { id: string; staffCode: string; name: string; email: string; role: string };
 
-const TABS: { id: Tab; label: string; icon: typeof BedDouble }[] = [
-  { id: "today", label: "Today", icon: BellRing },
-  { id: "rooms", label: "Room map", icon: BedDouble },
-  { id: "access", label: "Room access", icon: QrCode },
-  { id: "orders", label: "Orders", icon: UtensilsCrossed },
-  { id: "issues", label: "Messages & issues", icon: MessageSquare },
-  { id: "tasks", label: "Housekeeping", icon: Wrench },
-  { id: "menu", label: "Menu availability", icon: ChefHat },
-  { id: "money", label: "Payments & folios", icon: CreditCard },
-  { id: "guests", label: "Guests", icon: Users },
-  { id: "reviews", label: "Reviews & waitlist", icon: Star },
-];
-
-const NAV_GROUPS: { label: string; tabs: Tab[] }[] = [
-  { label: "Daily work", tabs: ["today", "rooms", "access", "tasks"] },
-  { label: "Guest service", tabs: ["orders", "issues", "menu", "guests", "reviews"] },
-  { label: "Payments", tabs: ["money"] },
-];
-
-const WORKSPACE_HELP: Record<Tab, string> = {
+const WORKSPACE_HELP: Record<DeskTab, string> = {
   today: "A clear overview of arrivals, departures and anything that needs attention.",
   rooms: "Check room status, assign rooms and update a guest’s stay.",
   access: "Create or manage guest access to the room services.",
@@ -140,36 +111,52 @@ const WORKSPACE_HELP: Record<Tab, string> = {
   reviews: "Follow up on guest feedback and manage the waitlist.",
 };
 
-export default function DeskConsole() {
+export default function DeskConsole({
+  embedded = false,
+  activeTab,
+  onTabChange,
+}: {
+  embedded?: boolean;
+  activeTab?: DeskTab;
+  onTabChange?: (tab: DeskTab) => void;
+}) {
   const [checking, setChecking] = useState(true);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loginError, setLoginError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [tab, setTab] = useState<Tab>("today");
+  const [localTab, setLocalTab] = useState<DeskTab>("today");
+  const tab = embedded && activeTab ? activeTab : localTab;
   const [toast, setToast] = useState("");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [rooms, setRooms] = useState<RoomSummary[]>([]);
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
 
-  // Deep links from the other screens: /desk?tab=access, ?tab=reviews, ?tab=orders …
+  // Operations deep links use ?section=operations&tab=access, ?tab=reviews, and so on.
   // Applied after mount so the server-rendered markup and the first client render agree.
   useEffect(() => {
+    if (embedded) return;
     const wanted = new URLSearchParams(window.location.search).get("tab");
-    if (wanted && TABS.some((item) => item.id === wanted)) setTab(wanted as Tab);
-  }, []);
+    if (wanted && DESK_TABS.some((item) => item.id === wanted)) setLocalTab(wanted as DeskTab);
+  }, [embedded]);
 
   useEffect(() => {
+    if (embedded) return;
     const restoreTabFromHistory = () => {
       const wanted = new URLSearchParams(window.location.search).get("tab");
-      if (wanted && TABS.some((item) => item.id === wanted)) setTab(wanted as Tab);
+      if (wanted && DESK_TABS.some((item) => item.id === wanted)) setLocalTab(wanted as DeskTab);
     };
     window.addEventListener("popstate", restoreTabFromHistory);
     return () => window.removeEventListener("popstate", restoreTabFromHistory);
-  }, []);
+  }, [embedded]);
 
-  const navigateToTab = (nextTab: Tab) => {
-    setTab(nextTab);
+  const navigateToTab = (nextTab: DeskTab) => {
+    if (embedded && onTabChange) {
+      onTabChange(nextTab);
+      return;
+    }
+    setLocalTab(nextTab);
     const url = new URL(window.location.href);
     url.searchParams.set("tab", nextTab);
     window.history.pushState({ deskTab: nextTab }, "", url);
@@ -187,6 +174,7 @@ export default function DeskConsole() {
     ]);
     setOverview(data);
     setRooms(roomData.rooms);
+    setUpdatedAt(new Date());
   }, []);
 
   const loadSession = useCallback(async () => {
@@ -204,6 +192,16 @@ export default function DeskConsole() {
   useEffect(() => {
     void loadSession();
   }, [loadSession]);
+
+  useEffect(() => {
+    if (tab !== "today" || !user) return;
+    const refreshInterval = window.setInterval(() => {
+      void loadOverview().catch((error) => {
+        setToast(error instanceof Error ? `Today could not refresh: ${error.message}` : "Today could not refresh.");
+      });
+    }, 60_000);
+    return () => window.clearInterval(refreshInterval);
+  }, [loadOverview, tab, user]);
 
   useEffect(() => {
     if (!toast) return;
@@ -248,6 +246,7 @@ export default function DeskConsole() {
   };
 
   if (checking) {
+    if (embedded) return <p role="status" className="p-6 text-sm text-[#71675f]">Loading operations…</p>;
     return (
       <main className="flex min-h-screen items-center justify-center bg-[#12100e] text-white">
         <Loader2 className="animate-spin" />
@@ -256,6 +255,7 @@ export default function DeskConsole() {
   }
 
   if (!user) {
+    if (embedded) return null;
     return (
       <main className="desk-login-shell flex min-h-screen flex-col items-center justify-center bg-[#f5f2ed] p-5 text-[#2b241f]">
         <form onSubmit={signIn} className="w-full max-w-md space-y-5 rounded-2xl border border-[#30251d]/10 bg-white p-6 shadow-xl sm:p-8">
@@ -265,9 +265,9 @@ export default function DeskConsole() {
             </div>
             <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9a5a20]">Sunrise Motel</p>
-              <h1 className="mt-1 text-xl font-bold tracking-tight">Welcome to the front desk</h1>
+              <h1 className="mt-1 text-xl font-bold tracking-tight">Welcome to motel operations</h1>
               <p className="mt-2 text-sm leading-relaxed text-[#71675f]">
-                Sign in with your staff account. The manager password can also be used.
+                Sign in with an administrator or manager account.
               </p>
             </div>
           </div>
@@ -318,11 +318,20 @@ export default function DeskConsole() {
       toast={toast}
       busy={busy}
       readOnly={Boolean(isReadOnly)}
+      embedded={embedded}
       onRefresh={refresh}
       onSignOut={signOut}
     >
       {tab === "today" && overview && action && (
-        <TodayTab overview={overview} rooms={rooms} action={action} onJump={navigateToTab} />
+        <TodayTab
+          overview={overview}
+          rooms={rooms}
+          action={action}
+          onJump={navigateToTab}
+          onRefresh={() => void refresh()}
+          refreshing={busy}
+          updatedAt={updatedAt}
+        />
       )}
       {tab === "rooms" && <DeskRooms rooms={rooms} onChanged={loadOverview} setToast={setToast} readOnly={Boolean(isReadOnly)} />}
       {tab === "access" && <DeskRoomAccess onChanged={loadOverview} setToast={setToast} readOnly={Boolean(isReadOnly)} />}
@@ -346,17 +355,19 @@ function Shell({
   toast,
   busy,
   readOnly,
+  embedded,
   onRefresh,
   onSignOut,
   children,
 }: {
   user: SessionUser;
   today: string | null;
-  tab: Tab;
-  onNavigate: (tab: Tab) => void;
+  tab: DeskTab;
+  onNavigate: (tab: DeskTab) => void;
   toast: string;
   busy: boolean;
   readOnly: boolean;
+  embedded: boolean;
   onRefresh: () => void;
   onSignOut: () => void;
   children: React.ReactNode;
@@ -364,7 +375,7 @@ function Shell({
   // Which tab the mobile drawer was opened at. Deriving "open" from it — instead of a
   // boolean plus an effect on `tab` — means changing section (by tap or by the browser's
   // back button) closes the drawer without a cascading re-render.
-  const [mobileNavOpenedAtTab, setMobileNavOpenedAtTab] = useState<Tab | null>(null);
+  const [mobileNavOpenedAtTab, setMobileNavOpenedAtTab] = useState<DeskTab | null>(null);
   const mobileNavOpen = mobileNavOpenedAtTab === tab;
   const mobileNavTriggerRef = useRef<HTMLButtonElement>(null);
 
@@ -379,14 +390,16 @@ function Shell({
     return () => document.removeEventListener("keydown", closeOnEscape);
   }, [mobileNavOpen]);
 
-  const navigate = (nextTab: Tab) => {
+  const navigate = (nextTab: DeskTab) => {
     setMobileNavOpenedAtTab(null);
     onNavigate(nextTab);
   };
 
+  const ShellRoot = embedded ? "div" : "main";
+
   return (
-    <main className="desk-console-shell min-h-screen bg-[#f5f2ed] pb-8 text-[#2b241f]">
-      <header className="desk-topbar sticky top-0 z-20 border-b border-[#30251d]/10 bg-white/95 backdrop-blur">
+    <ShellRoot className={`desk-console-shell ${embedded ? "embedded-admin-operations min-h-0 bg-transparent pb-0 text-[var(--ink)]" : "min-h-screen bg-[#f5f2ed] pb-8 text-[#2b241f]"}`}>
+      {!embedded && <header className="desk-topbar sticky top-0 z-20 border-b border-[#30251d]/10 bg-white/95 backdrop-blur">
         <div className="desk-topbar-inner mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-3 px-4 py-3 lg:px-6">
           <div className="flex items-center gap-3">
             <Link href="/" aria-label="Sunrise Motel home" className="rounded-md bg-[#f28c18] px-2.5 py-2 text-[10px] font-black tracking-wider text-[#171513]">
@@ -394,7 +407,7 @@ function Shell({
             </Link>
             <div>
               <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#9a5a20]">Sunrise Motel</p>
-              <h1 className="text-sm font-bold text-[#28211c]">Front desk</h1>
+              <h1 className="text-sm font-bold text-[#28211c]">Operations</h1>
             </div>
           </div>
           <div className="flex flex-wrap items-center justify-end gap-2">
@@ -408,18 +421,17 @@ function Shell({
             </button>
           </div>
         </div>
-      </header>
-
-      <div className="desk-workspace-layout mx-auto grid max-w-[1600px] gap-4 px-3 py-4 sm:px-4 lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-6 lg:px-6 lg:py-6">
-        <aside className="desk-sidebar hidden lg:block">
-          <nav aria-label="Front desk sections" className="desk-green-navigation border border-[#315746] bg-[#254b3d] p-3 shadow-lg shadow-[#254b3d]/10">
+      </header>}
+      <div className={`desk-workspace-layout mx-auto grid max-w-[1600px] gap-4 ${embedded ? "px-0 py-0" : "px-3 py-4 sm:px-4 lg:grid-cols-[230px_minmax(0,1fr)] lg:gap-6 lg:px-6 lg:py-6"}`}>
+        {!embedded && <aside className="desk-sidebar hidden lg:block">
+          <nav aria-label="Operations sections" className="desk-green-navigation border border-[#315746] bg-[#254b3d] p-3 shadow-lg shadow-[#254b3d]/10">
             <p className="px-3 pb-3 pt-2 text-[10px] font-bold uppercase tracking-[0.16em] text-[#d4e4d7]">Workspaces</p>
-            {NAV_GROUPS.map((group) => (
+            {DESK_NAV_GROUPS.map((group) => (
               <div key={group.label} className="mb-3 last:mb-0">
                 <p className="px-3 py-2 text-[10px] font-semibold uppercase tracking-wider text-[#a9c4b4]">{group.label}</p>
                 <div className="grid gap-1">
                   {group.tabs.map((id) => {
-                    const item = TABS.find((candidate) => candidate.id === id)!;
+                    const item = DESK_TABS.find((candidate) => candidate.id === id)!;
                     const Icon = item.icon;
                     const current = tab === item.id;
                     return (
@@ -453,10 +465,10 @@ function Shell({
               </Link>
             </div>
           </nav>
-        </aside>
+        </aside>}
 
         <div className="min-w-0 space-y-4">
-          <div className="lg:hidden">
+          {!embedded && <div className="lg:hidden">
             <button
               ref={mobileNavTriggerRef}
               type="button"
@@ -467,7 +479,7 @@ function Shell({
             >
               <span className="min-w-0">
                 <span className="block text-[10px] font-bold uppercase tracking-wider text-[#5f7968]">Choose a workspace</span>
-                <strong className="block truncate text-sm text-[#244938]">{TABS.find((item) => item.id === tab)?.label}</strong>
+                <strong className="block truncate text-sm text-[#244938]">{DESK_TABS.find((item) => item.id === tab)?.label}</strong>
               </span>
               <ChevronDown size={18} className={`shrink-0 text-[#315746] transition-transform ${mobileNavOpen ? "rotate-180" : ""}`} />
             </button>
@@ -479,12 +491,12 @@ function Shell({
                 className="desk-mobile-nav-overlay fixed inset-0 z-30 bg-[#171513]/45"
                 onClick={() => setMobileNavOpenedAtTab(null)}
               />
-              <nav id="desk-mobile-sections" aria-label="Front desk sections" className="desk-mobile-green-navigation fixed inset-y-0 left-0 z-40 grid max-h-dvh w-[min(20rem,86vw)] gap-3 overflow-y-auto border-r border-[#c8d9cd] bg-[#f5f8f5] p-3 shadow-2xl">
-                {NAV_GROUPS.map((group) => (
+              <nav id="desk-mobile-sections" aria-label="Operations sections" className="desk-mobile-green-navigation fixed inset-y-0 left-0 z-40 grid max-h-dvh w-[min(20rem,86vw)] gap-3 overflow-y-auto border-r border-[#c8d9cd] bg-[#f5f8f5] p-3 shadow-2xl">
+                {DESK_NAV_GROUPS.map((group) => (
                   <div key={group.label}>
                     <p className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-[#6f8877]">{group.label}</p>
                     {group.tabs.map((id) => {
-                      const item = TABS.find((candidate) => candidate.id === id)!;
+                      const item = DESK_TABS.find((candidate) => candidate.id === id)!;
                       const Icon = item.icon;
                       const current = tab === item.id;
                       return (
@@ -512,11 +524,11 @@ function Shell({
               </nav>
               </>
             )}
-          </div>
+          </div>}
 
           <section className="desk-manager-workspace rounded-2xl border border-[#30251d]/10 bg-white px-4 py-4 shadow-sm sm:px-5">
             <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#a05b1b]">
-              {tab === "today" ? "Daily briefing" : `Front desk / ${TABS.find((item) => item.id === tab)?.label}`}
+              {tab === "today" ? "Daily briefing" : `Operations / ${DESK_TABS.find((item) => item.id === tab)?.label}`}
             </p>
             <div className="mt-1 flex flex-wrap items-end justify-between gap-2">
               {tab === "today" && (
@@ -536,10 +548,10 @@ function Shell({
               <strong>Read-only access:</strong> you can review information, but changes are disabled for this account.
             </p>
           )}
-          <div className="space-y-5">{children}</div>
+          <div className="desk-workspace-content space-y-5">{children}</div>
         </div>
       </div>
-    </main>
+    </ShellRoot>
   );
 }
 
@@ -548,24 +560,36 @@ function TodayTab({
   rooms,
   action,
   onJump,
+  onRefresh,
+  refreshing,
+  updatedAt,
 }: {
   overview: Overview;
   rooms: RoomSummary[];
   action: Overview["actionCentre"];
-  onJump: (tab: Tab) => void;
+  onJump: (tab: DeskTab) => void;
+  onRefresh: () => void;
+  refreshing: boolean;
+  updatedAt: Date | null;
 }) {
   const kpis = overview.kpis;
   return (
     <>
-      <section aria-label="Needs attention">
-        <div className="mb-3 flex flex-wrap items-end justify-between gap-2">
+      <section className="desk-today-section" aria-label="Needs attention">
+        <div className="desk-today-section-heading">
           <div>
             <h2 className="text-base font-bold text-[#29211b]">Needs attention</h2>
             <p className="mt-1 text-xs text-[#71675f]">Select an item to open the right place and follow it up.</p>
           </div>
-          <span className="text-[11px] text-[#877b70]">Updated for {overview.today}</span>
+          <div className="desk-today-refresh">
+            <span>{updatedAt ? `Updated ${updatedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : `Today · ${overview.today}`}</span>
+            <button type="button" className="desk-button desk-button-secondary" onClick={onRefresh} disabled={refreshing}>
+              {refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+              Refresh
+            </button>
+          </div>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        <div className="desk-today-attention-grid">
         <ActionCard
           label="Payments to check"
           value={`${action.paymentsToVerify.count}`}
@@ -634,15 +658,15 @@ function TodayTab({
         />
         </div>
       </section>
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5" aria-label="Today's hotel summary">
+      <section className="desk-today-kpis" aria-label="Today's hotel summary">
         <Kpi label="Rooms in use" value={`${kpis.occupancy}%`} detail={`${kpis.roomsSoldToday} of ${kpis.sellableRooms} rooms`} />
         <Kpi label="Guests staying" value={`${kpis.inHouse}`} detail="Currently checked in" />
         <Kpi label="Arriving today" value={`${kpis.arrivals}`} detail={`${kpis.unassigned} need a room`} />
         <Kpi label="Leaving today" value={`${kpis.departures}`} detail="Please prepare their bills" />
         <Kpi label="Room bills unpaid" value={money(kpis.outstanding)} detail="Balance still to collect" />
       </section>
-      <section className="grid gap-3 lg:grid-cols-2 xl:grid-cols-3">
-        <div className={CARD}>
+      <section className="desk-today-detail-grid">
+        <div className={`${CARD} desk-today-detail-card`}>
           <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
             <CheckCircle2 size={15} className="text-emerald-300" /> Today&apos;s arrivals
           </h2>
@@ -677,7 +701,7 @@ function TodayTab({
           </div>
         </div>
 
-        <div className={CARD}>
+        <div className={`${CARD} desk-today-detail-card`}>
           <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
             <Receipt size={15} className="text-sky-300" /> Departures &amp; in-house
           </h2>
@@ -712,7 +736,7 @@ function TodayTab({
           </div>
         </div>
 
-        <div className={CARD}>
+        <div className={`${CARD} desk-today-detail-card`}>
           <h2 className="mb-3 flex items-center gap-2 text-sm font-bold">
             <BedDouble size={15} className="text-[#f8c66b]" /> Rooms &amp; guests in-house
           </h2>
@@ -736,7 +760,12 @@ function TodayTab({
           )}
           <div className="max-h-[min(55vh,32rem)] space-y-2 overflow-y-auto pr-1">
             {rooms.map((room) => (
-              <div key={room.id} className="rounded-lg border border-white/10 bg-white/[0.03] p-2.5">
+              <div
+                key={room.id}
+                className={`desk-today-room rounded-lg border border-white/10 bg-white/[0.03] p-2.5 ${
+                  room.state === "occupied" && !room.occupant ? "desk-today-room--needs-check" : ""
+                }`}
+              >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="text-xs font-semibold">
@@ -748,11 +777,20 @@ function TodayTab({
                     </p>
                   </div>
                   <span className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                    room.occupant ? "bg-amber-500/15 text-amber-100" : "bg-emerald-500/15 text-emerald-100"
+                    room.state === "occupied" && !room.occupant
+                      ? "bg-amber-500/15 text-amber-100"
+                      : room.occupant ? "bg-amber-500/15 text-amber-100" : "bg-emerald-500/15 text-emerald-100"
                   }`}>
-                    {room.occupant ? "Occupied" : "No active guest"}
+                    {room.state === "occupied" && !room.occupant
+                      ? "Check room status"
+                      : room.occupant ? "Occupied" : "No active guest"}
                   </span>
                 </div>
+                {room.state === "occupied" && !room.occupant && (
+                  <p className="desk-today-room-alert">
+                    Room status says occupied, but no current stay is linked. Review it on the room map.
+                  </p>
+                )}
                 {room.occupant && (
                   <div className="mt-2 border-t border-white/10 pt-2 text-[11px] text-white/65">
                     <p className="font-medium text-white">{room.occupant.guestName}</p>

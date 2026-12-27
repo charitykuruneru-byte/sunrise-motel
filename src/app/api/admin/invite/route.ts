@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { createStaffInvitation } from "@/lib/staff-invite";
 import { isSuperAdminRole, readSession } from "@/lib/staff-auth";
+import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
 
@@ -29,6 +30,9 @@ export async function POST(request: Request) {
     if (result.outcome === "rate_limited") return NextResponse.json({ error: result.reason }, { status: 429 });
     if (result.outcome === "already_invited") {
       return NextResponse.json({ error: "An invitation already exists for this email. Resend it from Admin → Users.", invitationId: result.invitationId }, { status: 409 });
+    }
+    if (result.outcome === "invited" || (result.outcome === "already_has_account" && result.roleUpdated)) {
+      revalidateLiveContent();
     }
     if (result.outcome === "already_has_account") {
       return NextResponse.json(

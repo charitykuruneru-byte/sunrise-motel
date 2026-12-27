@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { saveSubscription, webPushConfigured } from "@/lib/web-push";
+import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
 
@@ -26,5 +27,6 @@ export async function POST(request: Request) {
   }
   const label = (request.headers.get("user-agent") ?? "").slice(0, 120);
   const id = await saveSubscription({ endpoint, p256dh, auth, label });
+  revalidateLiveContent();
   return NextResponse.json({ ok: true, id });
 }

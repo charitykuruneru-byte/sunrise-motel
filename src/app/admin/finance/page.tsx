@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { adminFetch as fetch } from "@/lib/admin-action-client";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import { Banknote, Calendar, CreditCard, Loader2, Percent, Plus, RefreshCw, Shield, Trash2, TrendingUp, Wallet } from "lucide-react";
 import { AdminPageFrame } from "@/components/admin/admin-navigation";
 
@@ -36,6 +38,8 @@ type Expense = {
   category: string;
   description: string;
   amount: number;
+  vatAmount: number;
+  vatInvoiceNumber: string | null;
   paidTo: string | null;
   method: string;
   spentOn: string;
@@ -50,6 +54,17 @@ const CATEGORIES = ["cleaning", "food", "bar_stock", "maintenance", "salary", "u
 const METHODS = ["cash", "bank", "m_pesa", "airtel_money", "card", "other"];
 
 export default function FinancePage() {
+  return (
+    <Suspense fallback={<AdminPageFrame><main className="manager-tool-page">Loading finance…</main></AdminPageFrame>}>
+      <FinancePageContent />
+    </Suspense>
+  );
+}
+
+function FinancePageContent() {
+  const searchParams = useSearchParams();
+  const requestedView = searchParams.get("view");
+  const view = requestedView === "night-audit" || requestedView === "expenses" ? requestedView : "overview";
   const [live, setLive] = useState<Figures | null>(null);
   const [history, setHistory] = useState<AuditRow[]>([]);
   const [expenses, setExpenses] = useState<Expense[]>([]);
@@ -61,6 +76,8 @@ export default function FinancePage() {
     category: "food",
     description: "",
     amount: "",
+    vatAmount: "",
+    vatInvoiceNumber: "",
     paidTo: "",
     method: "cash",
     spentOn: new Date().toISOString().slice(0, 10),
@@ -113,12 +130,12 @@ export default function FinancePage() {
       const res = await fetch("/api/admin/expenses", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ...form, amount: Number(form.amount) }),
+        body: JSON.stringify({ ...form, amount: Number(form.amount), vatAmount: Number(form.vatAmount || 0) }),
       });
       const data = (await res.json()) as { expense?: Expense; error?: string };
       if (!res.ok) throw new Error(data.error ?? "Could not record that expense.");
       setNotice(`Expense recorded: ${data.expense?.description} — ${money(data.expense?.amount ?? 0)}.`);
-      setForm({ ...form, description: "", amount: "", paidTo: "" });
+      setForm({ ...form, description: "", amount: "", vatAmount: "", vatInvoiceNumber: "", paidTo: "" });
       await load();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not record that expense.");
@@ -151,18 +168,24 @@ export default function FinancePage() {
 
 
   return (
-    <AdminPageFrame>
+    <AdminPageFrame managementSubsection={view}>
     <div className="sunrise-app-root">
       <main className="manager-tool-page" style={{ maxWidth: 900, margin: "0 auto", padding: "32px 16px 96px" }}>
         <span className="eyebrow"><span className="eyebrow-line" /> FINANCE</span>
-        <h1 className="hero-headline" style={{ marginTop: 8 }}>The day&apos;s numbers, and the day closed.</h1>
+        <h1 className="hero-headline" style={{ marginTop: 8 }}>{view === "expenses" ? "Expense register" : view === "night-audit" ? "Night audit" : "Finance overview"}</h1>
         <p className="hero-description">
+          {view === "expenses"
+            ? "Record, review and reconcile operating costs, supplier VAT and payment methods."
+            : view === "night-audit"
+              ? "Review live trading figures and preserve a dated close-of-day record."
+              : <>
           The figures below are today, calculated live from bookings, orders and expenses. Running the
           night audit stores them against that date — so a month later the record still says what it said
           that night, even if a payment is edited afterwards.
+              </>}
         </p>
 
-        <div className="form-grid-2" style={{ marginTop: 20 }}>
+        {view !== "expenses" ? <div className="form-grid-2" style={{ marginTop: 20 }}>
           {cards.map((card) => (
             <div key={card.label} className="manager-kpi-card" style={{ border: "1px solid var(--line)", borderRadius: 16, padding: 16, background: "rgba(255,255,255,0.6)" }}>
               <card.icon size={16} />
@@ -171,11 +194,12 @@ export default function FinancePage() {
               {card.detail ? <div style={{ fontSize: 12, opacity: 0.7 }}>{card.detail}</div> : null}
             </div>
           ))}
-        </div>
+        </div> : null}
 
         {error ? <div className="booking-error-banner" style={{ marginTop: 16 }}><Shield size={14} /><span>{error}</span></div> : null}
         {notice ? <div className="booking-error-banner" style={{ marginTop: 16, borderColor: "var(--sage)" }}><span>{notice}</span></div> : null}
 
+        {view !== "expenses" ? <>
         <div className="section-toolbar" style={{ marginTop: 24 }}>
           <div className="toolbar-info">
             <h2>Night audit</h2>
@@ -186,7 +210,6 @@ export default function FinancePage() {
           </button>
         </div>
         <div className="invoice-actions" style={{ marginBottom: 12 }}>
-          <a className="btn-action" href="/api/admin/reports?report=night-audit&format=csv">Night audit CSV (Excel)</a>
           <a className="btn-action" href="/api/admin/reports?report=night-audit" target="_blank" rel="noreferrer">Night audit print / PDF</a>
         </div>
         <div className="invoice-list">
@@ -199,8 +222,9 @@ export default function FinancePage() {
           ))}
           {history.length === 0 ? <p className="empty-state">No night has been closed yet. Press <em>Run night audit</em> to store today.</p> : null}
         </div>
+        </> : null}
 
-
+        {view !== "night-audit" ? <>
         <div className="section-toolbar" style={{ marginTop: 28 }}>
           <div className="toolbar-info">
             <h2>Expenses</h2>
@@ -209,7 +233,6 @@ export default function FinancePage() {
           <button className="admin-btn" type="button" disabled={busy} onClick={() => void load()}><RefreshCw size={14} /> Refresh</button>
         </div>
         <div className="invoice-actions" style={{ marginBottom: 12 }}>
-          <a className="btn-action" href="/api/admin/reports?report=expenses&format=csv">Expenses CSV (Excel)</a>
           <a className="btn-action" href="/api/admin/reports?report=expenses" target="_blank" rel="noreferrer">Expenses print / PDF</a>
         </div>
         <form onSubmit={addExpense} className="form-fields-group">
@@ -219,7 +242,7 @@ export default function FinancePage() {
                 {CATEGORIES.map((category) => <option key={category} value={category}>{category.replace(/_/g, " ")}</option>)}
               </select>
             </label>
-            <label className="form-input-label"><span>Amount (MWK) *</span><input type="number" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
+            <label className="form-input-label"><span>Amount (MWK) *</span><input type="number" min="1" step="1" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></label>
           </div>
           <label className="form-input-label"><span>What was it for? *</span><input required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} placeholder="e.g. Laundry detergent — 5 boxes" /></label>
           <div className="form-grid-2">
@@ -230,6 +253,10 @@ export default function FinancePage() {
               </select>
             </label>
           </div>
+          <div className="form-grid-2">
+            <label className="form-input-label"><span>Supplier input VAT (MWK)</span><input type="number" min="0" step="1" value={form.vatAmount} onChange={(e) => setForm({ ...form, vatAmount: e.target.value })} /><small>Only enter VAT supported by a supplier tax invoice.</small></label>
+            <label className="form-input-label"><span>Supplier tax-invoice number</span><input value={form.vatInvoiceNumber} onChange={(e) => setForm({ ...form, vatInvoiceNumber: e.target.value })} placeholder="Required when claiming input VAT" maxLength={96} /></label>
+          </div>
           <label className="form-input-label"><span>Date spent *</span><input type="date" required value={form.spentOn} onChange={(e) => setForm({ ...form, spentOn: e.target.value })} /></label>
           <button type="submit" className="admin-btn admin-btn-primary" disabled={busy}><Plus size={14} /> Record expense</button>
         </form>
@@ -237,7 +264,7 @@ export default function FinancePage() {
           {expenses.map((expense) => (
             <div className="invoice-row" key={expense.id}>
               <div><strong>{expense.description}</strong><small>{expense.spentOn} · {expense.category.replace(/_/g, " ")}{expense.paidTo ? ` · paid to ${expense.paidTo}` : ""}</small></div>
-              <div><strong>{money(expense.amount)}</strong><small>{expense.method.replace(/_/g, " ")}{expense.approvedBy ? ` · approved by ${expense.approvedBy}` : ""}</small></div>
+              <div><strong>{money(expense.amount)}</strong><small>{expense.method.replace(/_/g, " ")}{expense.approvedBy ? ` · approved by ${expense.approvedBy}` : ""}{expense.vatAmount > 0 ? ` · input VAT ${money(expense.vatAmount)} · tax invoice ${expense.vatInvoiceNumber}` : ""}</small></div>
               <div className="invoice-actions">
                 <button className="btn-action btn-danger-text" type="button" disabled={busy} onClick={() => void removeExpense(expense)}><Trash2 size={14} /> Delete</button>
               </div>
@@ -245,6 +272,7 @@ export default function FinancePage() {
           ))}
           {expenses.length === 0 ? <p className="empty-state">No expenses recorded yet.</p> : null}
         </div>
+        </> : null}
 
         <footer className="admin-foot"><CreditCard size={13} /> Night audit and expenses · managers and admins only · every action is in the audit trail</footer>
       </main>

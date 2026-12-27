@@ -8,8 +8,8 @@ import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
 
-// Admin-only: add/remove rooms & services (room types + rates + inventory).
-// Staff sessions get 403. Rooms are never hard-deleted while live bookings exist.
+// Admin-only: manage room types, rates, and configured inventory.
+// Staff sessions get 403. Room types with booking records are hidden instead of deleted.
 export async function GET(request: Request) {
   const user = await readSession(request);
   if (!user) return NextResponse.json({ error: "Please sign in." }, { status: 401 });
@@ -29,9 +29,9 @@ export async function POST(request: Request) {
     const name = str(body.name);
     const rate = Math.max(0, Math.round(Number(body.rate) || 0));
     const totalInventory = Math.max(1, Math.round(Number(body.totalInventory) || 1));
-    if (!name || !rate) return NextResponse.json({ error: "Room name and rate are required." }, { status: 400 });
+    if (!name || !rate) return NextResponse.json({ error: "Room type name and rate are required." }, { status: 400 });
     const [exists] = await db.select().from(roomTypesTable).where(eq(roomTypesTable.id, id)).limit(1);
-    if (exists) return NextResponse.json({ error: "A room with that ID already exists." }, { status: 409 });
+    if (exists) return NextResponse.json({ error: "A room type with that ID already exists." }, { status: 409 });
     const [room] = await db.insert(roomTypesTable).values({
       id, name, slug: id,
       description: str(body.description) || name,
@@ -55,14 +55,14 @@ export async function POST(request: Request) {
     }).returning();
     await logAudit({
       action: "ROOM_CREATED", entity: "room", entityId: room.id,
-      summary: `${user.name} added room/service ${room.name} @ MWK ${room.rate.toLocaleString()}/night.`,
+      summary: `${user.name} added room type ${room.name} @ MWK ${room.rate.toLocaleString()}/night.`,
       actor: "manager", actorLabel: `${user.staffCode} — ${user.name}`, ip: clientIp(request),
     });
     revalidateLiveContent();
     return NextResponse.json({ room }, { status: 201 });
   } catch (err) {
-    console.error("Add room failed", err);
-    return NextResponse.json({ error: "Could not add room." }, { status: 500 });
+    console.error("Add room type failed", err);
+    return NextResponse.json({ error: "Could not add room type." }, { status: 500 });
   }
 }
 
@@ -74,7 +74,7 @@ export async function PATCH(request: Request) {
   try {
     const body = (await request.json()) as Record<string, unknown>;
     const id = typeof body.id === "string" ? body.id : "";
-    if (!id) return NextResponse.json({ error: "Room ID is required." }, { status: 400 });
+    if (!id) return NextResponse.json({ error: "Room type ID is required." }, { status: 400 });
     const update: Partial<typeof roomTypesTable.$inferInsert> = {};
     if (typeof body.name === "string" && body.name.trim()) update.name = body.name.trim();
     if (body.rate !== undefined) update.rate = Math.max(0, Math.round(Number(body.rate) || 0));
@@ -96,17 +96,17 @@ export async function PATCH(request: Request) {
     if (body.monthlyDiscountBp !== undefined) update.monthlyDiscountBp = Math.max(0, Math.min(9_999, Math.round(Number(body.monthlyDiscountBp) || 0)));
     if (Array.isArray(body.amenitiesCharges)) update.amenitiesCharges = JSON.stringify(body.amenitiesCharges);
     const [room] = await db.update(roomTypesTable).set(update).where(eq(roomTypesTable.id, id)).returning();
-    if (!room) return NextResponse.json({ error: "Room not found." }, { status: 404 });
+    if (!room) return NextResponse.json({ error: "Room type not found." }, { status: 404 });
     await logAudit({
       action: "ROOM_UPDATED", entity: "room", entityId: room.id,
-      summary: `${user.name} updated room/service ${room.name}.`,
+      summary: `${user.name} updated room type ${room.name}.`,
       actor: "manager", actorLabel: `${user.staffCode} — ${user.name}`, ip: clientIp(request),
     });
     revalidateLiveContent();
     return NextResponse.json({ room });
   } catch (err) {
-    console.error("Update room failed", err);
-    return NextResponse.json({ error: "Could not update room." }, { status: 500 });
+    console.error("Update room type failed", err);
+    return NextResponse.json({ error: "Could not update room type." }, { status: 500 });
   }
 }
 
@@ -117,13 +117,13 @@ export async function DELETE(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const id = searchParams.get("id") ?? "";
-    if (!id) return NextResponse.json({ error: "Room ID is required." }, { status: 400 });
+    if (!id) return NextResponse.json({ error: "Room type ID is required." }, { status: 400 });
     const live = await db.select({ id: bookings.id }).from(bookings).where(eq(bookings.roomTypeId, id)).limit(1);
     if (live.length > 0) {
       await db.update(roomTypesTable).set({ isActive: false }).where(eq(roomTypesTable.id, id));
       await logAudit({
         action: "ROOM_UPDATED", entity: "room", entityId: id,
-        summary: `${user.name} hid room/service ${id} (live bookings exist — deactivated).`,
+        summary: `${user.name} hid room type ${id} (booking records exist — deactivated).`,
         actor: "manager", actorLabel: `${user.staffCode} — ${user.name}`, ip: clientIp(request),
       });
       revalidateLiveContent();
@@ -132,13 +132,13 @@ export async function DELETE(request: Request) {
     await db.delete(roomTypesTable).where(eq(roomTypesTable.id, id));
     await logAudit({
       action: "ROOM_DELETED", entity: "room", entityId: id,
-      summary: `${user.name} removed room/service ${id}.`,
+      summary: `${user.name} removed room type ${id}.`,
       actor: "manager", actorLabel: `${user.staffCode} — ${user.name}`, ip: clientIp(request),
     });
     revalidateLiveContent();
     return NextResponse.json({ success: true });
   } catch (err) {
-    console.error("Remove room failed", err);
-    return NextResponse.json({ error: "Could not remove room." }, { status: 500 });
+    console.error("Remove room type failed", err);
+    return NextResponse.json({ error: "Could not remove room type." }, { status: 500 });
   }
 }

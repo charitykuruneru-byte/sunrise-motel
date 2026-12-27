@@ -1,5 +1,6 @@
 'use client'
 import { useRef, useState } from 'react'
+import { adminFetch as fetch } from "@/lib/admin-action-client";
 
 type Props = {
   onUploadComplete: (url: string) => void;

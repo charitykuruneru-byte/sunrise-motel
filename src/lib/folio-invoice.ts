@@ -5,14 +5,10 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { db } from "@/db";
-import { bookings, folioItemsTable, invoicesTable } from "@/db/schema";
+import { bookings, folioItemsTable, invoicesTable, roomTypesTable } from "@/db/schema";
+import { calculateVat } from "@/lib/pricing";
+import { setting } from "@/lib/settings";
 import { malawiShortDate } from "@/lib/time";
-
-/** Tax rate snapshot source. 0% unless the motel configures it in the env. */
-export function taxRatePercent() {
-  const value = Number(process.env.TAX_RATE_PERCENT ?? 0);
-  return Number.isFinite(value) && value > 0 ? value : 0;
-}
 
 async function nextInvoiceNumber() {
   const prefix = `INV-${malawiShortDate()}-`;
@@ -59,17 +55,38 @@ export async function buildFolioInvoice(bookingId: string, opts: { status?: stri
   const roomSubtotal = items.filter((i) => i.category === "room").reduce((sum, i) => sum + i.amount, 0);
   const extrasTotal = items.filter((i) => i.category !== "room").reduce((sum, i) => sum + i.amount, 0);
   const subtotal = roomSubtotal + extrasTotal;
-  const rate = taxRatePercent();
-  const taxAmount = Math.round((subtotal * rate) / 100);
-  const totalAmount = subtotal + taxAmount;
-  const amountPaid = booking.amountPaid ?? 0;
-  const balanceDue = Math.max(0, totalAmount - amountPaid);
-
   const [existing] = await db
     .select()
     .from(invoicesTable)
     .where(eq(invoicesTable.bookingRef, booking.reference))
     .limit(1);
+  let taxRateBp = existing?.taxRateBp ?? null;
+  let taxInclusive = existing?.taxInclusive ?? null;
+  let taxAmount: number;
+  let totalAmount: number;
+
+  if (existing && (taxRateBp === null || taxInclusive === null)) {
+    // Keep historical tax amounts intact when their original rate/mode was never saved.
+    taxAmount = existing.taxAmount;
+    totalAmount = subtotal + taxAmount;
+  } else {
+    if (!existing) {
+      const [roomType] = await db.select({ taxRateBp: roomTypesTable.taxRateBp })
+        .from(roomTypesTable)
+        .where(eq(roomTypesTable.id, booking.roomTypeId))
+        .limit(1);
+      taxRateBp = roomType?.taxRateBp ?? 1750;
+      taxInclusive = (await setting("PRICE_TAX_MODE")) !== "exclusive";
+    }
+    if (taxRateBp === null || !Number.isSafeInteger(taxRateBp) || taxRateBp < 0 || taxRateBp > 10_000 || taxInclusive === null) {
+      throw new Error("The invoice VAT rate or price mode is invalid.");
+    }
+    const tax = calculateVat(subtotal, taxRateBp, taxInclusive);
+    taxAmount = tax.taxAmount;
+    totalAmount = tax.totalAmount;
+  }
+  const amountPaid = booking.amountPaid ?? 0;
+  const balanceDue = Math.max(0, totalAmount - amountPaid);
 
   const status = opts.status ?? (amountPaid >= totalAmount && totalAmount > 0 ? "paid" : "proforma");
   const payload: Partial<typeof invoicesTable.$inferInsert> = {
@@ -83,6 +100,8 @@ export async function buildFolioInvoice(bookingId: string, opts: { status?: stri
     subtotal: roomSubtotal,
     extrasTotal,
     taxAmount,
+    taxRateBp,
+    taxInclusive,
     totalAmount,
     amountPaid,
     balanceDue,

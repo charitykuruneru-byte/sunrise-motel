@@ -6,6 +6,7 @@ import { clientIp, logAudit } from "@/lib/audit";
 import { ROOM_HOLDING_STATUSES, ensureRoomsSeeded, roomIsFree } from "@/lib/hotel";
 import { isManagerRole, readSession } from "@/lib/staff-auth";
 import { blocksBetween } from "@/lib/room-blocks";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { malawiDatePart } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -144,6 +145,7 @@ export async function PATCH(request: Request) {
     if (!body.roomId) {
       if (!booking.assignedRoomId) return NextResponse.json({ success: true, unassigned: true });
       await db.update(bookings).set({ assignedRoomId: null, assignedRoom: null, updatedAt: new Date() }).where(eq(bookings.id, booking.id));
+      revalidateLiveContent();
       await logAudit({
         action: "booking.room_unassigned",
         entity: "booking",
@@ -183,6 +185,7 @@ export async function PATCH(request: Request) {
     if (!free) return NextResponse.json({ error: `Room ${room.roomNumber} is already held for overlapping nights.` }, { status: 409 });
 
     await db.update(bookings).set({ assignedRoomId: room.id, assignedRoom: `Room ${room.roomNumber}`, updatedAt: new Date() }).where(eq(bookings.id, booking.id));
+    revalidateLiveContent();
     await logAudit({
       action: "booking.room_assigned",
       entity: "booking",

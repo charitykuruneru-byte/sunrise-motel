@@ -3,6 +3,7 @@ import { NextResponse } from "next/server";
 import { notificationLogTable } from "@/db/schema";
 import { db } from "@/db";
 import { malawiDatePart } from "@/lib/time";
+import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
 
@@ -25,6 +26,7 @@ export async function POST(request: Request) {
       body: `A browser dismissed the ${mealType} meal alert for ${date}.`,
       status: "skipped",
     });
+    revalidateLiveContent();
     return NextResponse.json({ success: true });
   } catch (error) {
     console.error("Meal alert dismissal logging failed", error);

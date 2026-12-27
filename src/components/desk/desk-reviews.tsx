@@ -13,7 +13,7 @@
 // The desk can also record a review a guest gave over the counter, or import a Google
 // review — with the link it came from, so the page can be honest about the source.
 
-import { BellRing, Loader2, RefreshCw, Star, ThumbsDown, ThumbsUp } from "lucide-react";
+import { BellRing, Loader2, RefreshCw, Search, Star, ThumbsDown, ThumbsUp } from "lucide-react";
 import { useCallback, useEffect, useState } from "react";
 import { api, BTN, BTN_DANGER, BTN_PRIMARY, CARD, INPUT } from "./shared";
 
@@ -69,6 +69,13 @@ export default function DeskReviews({
 }) {
   const [data, setData] = useState<Payload | null>(null);
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [reviewScope, setReviewScope] = useState<"all" | "published" | "hidden">("all");
+  const [reviewQuery, setReviewQuery] = useState("");
+  const [waitlistScope, setWaitlistScope] = useState<"waiting" | "all" | "notified">("waiting");
   const [draft, setDraft] = useState({
     guestName: "",
     rating: 5,
@@ -80,12 +87,25 @@ export default function DeskReviews({
   const [openDates, setOpenDates] = useState({ checkIn: "", checkOut: "" });
 
   const load = useCallback(async () => {
-    setData(await api<Payload>("/api/desk/reviews"));
+    try {
+      setData(await api<Payload>("/api/desk/reviews"));
+      setLoadError("");
+      setUpdatedAt(new Date());
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load reviews and waitlist.");
+      throw error;
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
-    void load();
-  }, [load]);
+    void load().catch(() => {});
+    const refreshInterval = window.setInterval(() => {
+      void load().catch((error) => setToast(error instanceof Error ? error.message : "Could not refresh reviews."));
+    }, 60_000);
+    return () => window.clearInterval(refreshInterval);
+  }, [load, setToast]);
 
   const run = async (label: string, work: () => Promise<unknown>) => {
     if (readOnly) return;
@@ -135,41 +155,98 @@ export default function DeskReviews({
       }),
     );
 
+    const refreshData = async () => {
+      setRefreshing(true);
+      try {
+        await load();
+      } catch (error) {
+        setToast(error instanceof Error ? `Reviews could not refresh: ${error.message}` : "Reviews could not refresh.");
+      } finally {
+        setRefreshing(false);
+      }
+    };
+
   const reviews = data?.reviews ?? [];
   const waitlist = data?.waitlist ?? [];
   const waiting = waitlist.filter((row) => row.status === "waiting");
+  const notified = waitlist.filter((row) => row.status !== "waiting");
+  const visibleReviews = reviews.filter((review) => {
+    const scopeMatches = reviewScope === "all" || (reviewScope === "published" ? review.isPublished : !review.isPublished);
+    const term = reviewQuery.trim().toLowerCase();
+    const queryMatches = !term || `${review.guestName} ${review.comment ?? ""} ${review.source}`.toLowerCase().includes(term);
+    return scopeMatches && queryMatches;
+  });
+  const visibleWaitlist = waitlist.filter((row) =>
+    waitlistScope === "all" || (waitlistScope === "waiting" ? row.status === "waiting" : row.status !== "waiting"),
+  );
+  const validOpenDates = Boolean(openDates.checkIn && openDates.checkOut && openDates.checkOut > openDates.checkIn);
 
   return (
     <div className="space-y-4">
-      <section className="flex flex-wrap items-center gap-3">
-        <h2 className="flex items-center gap-2 text-sm font-bold">
-          <Star size={16} className="text-[#f8c66b]" /> Reviews &amp; waitlist
-        </h2>
-        <span className="text-[11px] text-white/50">
-          {data?.summary.averageDisplay ?? "—"} average · {data?.summary.count ?? 0} published ·{" "}
-          {reviews.filter((row) => !row.isPublished).length} hidden · {waiting.length} waiting
-        </span>
-        <button className={BTN} onClick={() => void load()} disabled={busy}>
-          <RefreshCw size={14} /> Reload
+      <section className="desk-manager-page-heading desk-reviews-heading">
+        <div>
+          <span className="desk-manager-eyebrow"><Star size={14} /> GUEST EXPERIENCE</span>
+          <h2>Reviews &amp; waitlist</h2>
+          <p>Keep public feedback accurate and follow up when requested dates become available.</p>
+        </div>
+        <div className="desk-review-heading-actions">
+          <span role="status">{loading ? "Loading records…" : updatedAt ? `Live · updated ${updatedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "Live"}</span>
+        <button className={BTN} onClick={() => void refreshData()} disabled={busy || refreshing}>
+            {refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Refresh
         </button>
+        </div>
+      </section>
+      {loadError && <p className="desk-workspace-error" role="alert">Reviews and waitlist could not be refreshed: {loadError}</p>}
+      {loading && !data && <p className="desk-workspace-loading" role="status">Loading guest feedback and waitlist…</p>}
+
+      <section className="desk-review-summary-grid" aria-label="Guest feedback summary">
+        <div><span>Published rating</span><strong>{data?.summary.averageDisplay ?? "—"}</strong><small>{data?.summary.count ?? 0} public reviews</small></div>
+        <div><span>Hidden reviews</span><strong>{reviews.filter((row) => !row.isPublished).length}</strong><small>Kept on record</small></div>
+        <div><span>Waiting for dates</span><strong>{waiting.length}</strong><small>Guests to notify when rooms open</small></div>
+        <div><span>Already notified</span><strong>{notified.length}</strong><small>Previous waitlist follow-ups</small></div>
       </section>
 
-      <section className={CARD}>
-        <p className="text-xs font-bold uppercase tracking-widest text-[#f8c66b]">Every review</p>
+      <section className={`${CARD} desk-review-panel desk-review-list-panel`}>
+        <div className="desk-review-panel-heading">
+          <div>
+            <p className="desk-review-section-label">PUBLIC FEEDBACK</p>
+            <h3>Review records</h3>
+          </div>
+          <span>{visibleReviews.length} shown</span>
+        </div>
         <p className="mt-1 text-[11px] text-white/55">
           Hiding a review takes it off the website and out of the average, but nothing is deleted — the record stays
           here.
         </p>
+        <div className="desk-review-toolbar">
+          <label className="desk-conversation-search">
+            <Search size={15} aria-hidden="true" />
+            <input value={reviewQuery} onChange={(event) => setReviewQuery(event.target.value)} placeholder="Search guest, comment or source" aria-label="Search reviews" />
+          </label>
+          <div className="desk-review-filters" role="group" aria-label="Review visibility filter">
+            {([
+              ["all", "All", reviews.length],
+              ["published", "Published", data?.summary.count ?? 0],
+              ["hidden", "Hidden", reviews.filter((row) => !row.isPublished).length],
+            ] as const).map(([key, label, count]) => (
+              <button key={key} type="button" aria-pressed={reviewScope === key} onClick={() => setReviewScope(key)}>
+                {label}<span>{count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
         {reviews.length === 0 ? (
           <p className="mt-3 text-xs text-white/55">
             No reviews yet. The landing page says exactly that instead of showing invented stars.
           </p>
+        ) : visibleReviews.length === 0 ? (
+          <p className="desk-workspace-empty">No reviews match these filters. Try another visibility option or search.</p>
         ) : (
-          <ul className="mt-3 space-y-3">
-            {reviews.map((review) => (
+          <ul className="desk-review-list">
+            {visibleReviews.map((review) => (
               <li
                 key={review.id}
-                className={`rounded border border-white/10 p-3 ${review.isPublished ? "" : "bg-white/[0.02] opacity-70"}`}
+                className={`desk-review-row rounded border border-white/10 p-3 ${review.isPublished ? "" : "bg-white/[0.02] opacity-70"}`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
@@ -225,8 +302,14 @@ export default function DeskReviews({
       </section>
 
 
-      <section className={CARD}>
-        <p className="text-xs font-bold uppercase tracking-widest text-[#f8c66b]">Record a review by hand</p>
+      <section className={`${CARD} desk-review-panel desk-review-capture-panel`}>
+        <div className="desk-review-panel-heading">
+          <div>
+            <p className="desk-review-section-label">CAPTURE FEEDBACK</p>
+            <h3>Record a review</h3>
+          </div>
+          <span>Manual entry</span>
+        </div>
         <p className="mt-1 text-[11px] text-white/55">
           For a guest who told you at the counter, or a Google review being imported. A Google review needs its link —
           the website says where it came from.
@@ -234,6 +317,7 @@ export default function DeskReviews({
         <form className="mt-3 grid gap-2 sm:grid-cols-2" onSubmit={addReview}>
           <input
             className={INPUT}
+            aria-label="Guest name"
             placeholder="Guest name"
             value={draft.guestName}
             onChange={(event) => setDraft({ ...draft, guestName: event.target.value })}
@@ -254,6 +338,7 @@ export default function DeskReviews({
           </label>
           <input
             className={INPUT}
+            aria-label="Month of stay"
             placeholder="Month of stay (e.g. 2026-04) — optional"
             value={draft.stayMonth}
             onChange={(event) => setDraft({ ...draft, stayMonth: event.target.value })}
@@ -272,6 +357,7 @@ export default function DeskReviews({
           {draft.source === "google" && (
             <input
               className={`${INPUT} sm:col-span-2`}
+              aria-label="Google review link"
               placeholder="Link to the Google review"
               value={draft.sourceUrl}
               onChange={(event) => setDraft({ ...draft, sourceUrl: event.target.value })}
@@ -279,6 +365,7 @@ export default function DeskReviews({
           )}
           <textarea
             className={`${INPUT} sm:col-span-2`}
+            aria-label="Review comment"
             rows={2}
             placeholder="What they said (optional)"
             value={draft.comment}
@@ -293,10 +380,14 @@ export default function DeskReviews({
       </section>
 
 
-      <section className={CARD}>
-        <p className="flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-[#f8c66b]">
-          <BellRing size={14} /> The waitlist ({waiting.length} waiting)
-        </p>
+      <section className={`${CARD} desk-review-panel desk-waitlist-panel`}>
+        <div className="desk-review-panel-heading">
+          <div>
+            <p className="desk-review-section-label"><BellRing size={13} /> DATE AVAILABILITY</p>
+            <h3>Guest waitlist</h3>
+          </div>
+          <span>{waiting.length} waiting</span>
+        </div>
         <p className="mt-1 text-[11px] text-white/55">
           Everybody who was told &ldquo;sold out&rdquo; and asked to be remembered. When those nights free up — a
           cancellation, a released hold — tell them all at once; they hear before the dates go back on the website.
@@ -323,7 +414,7 @@ export default function DeskReviews({
           </label>
           <button
             className={BTN_PRIMARY}
-            disabled={busy || readOnly || !openDates.checkIn || !openDates.checkOut}
+            disabled={busy || readOnly || !validOpenDates}
             onClick={notifyWaitlist}
           >
             <BellRing size={14} /> Tell everyone waiting
@@ -341,11 +432,27 @@ export default function DeskReviews({
           </button>
         </div>
 
-        {waitlist.length === 0 ? (
+        {!validOpenDates && openDates.checkIn && openDates.checkOut && (
+          <p className="desk-workspace-error" role="status">Choose a check-out date after the check-in date.</p>
+        )}
+        <div className="desk-waitlist-toolbar">
+          <div className="desk-review-filters" role="group" aria-label="Waitlist status filter">
+            {([
+              ["waiting", "Waiting", waiting.length],
+              ["all", "All records", waitlist.length],
+              ["notified", "Already notified", notified.length],
+            ] as const).map(([key, label, count]) => (
+              <button key={key} type="button" aria-pressed={waitlistScope === key} onClick={() => setWaitlistScope(key)}>
+                {label}<span>{count}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        {visibleWaitlist.length === 0 ? (
           <p className="mt-3 text-xs text-white/55">Nobody is waiting for dates right now.</p>
         ) : (
-          <ul className="mt-3 space-y-2 text-xs">
-            {waitlist.map((row) => (
+          <ul className="desk-waitlist-list mt-3 space-y-2 text-xs">
+            {visibleWaitlist.map((row) => (
               <li
                 key={row.id}
                 className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2"
@@ -376,7 +483,7 @@ export default function DeskReviews({
       </section>
 
       {data?.note && (
-        <p className="rounded border border-white/10 bg-white/[0.02] p-3 text-[11px] text-white/55">{data.note}</p>
+        <p className="desk-review-footnote rounded border border-white/10 bg-white/[0.02] p-3 text-[11px] text-white/55">{data.note}</p>
       )}
     </div>
   );

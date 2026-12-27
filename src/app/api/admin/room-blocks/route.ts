@@ -6,6 +6,7 @@ import { roomBlocksTable, roomsTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
 import { ensureRoomsSeeded } from "@/lib/hotel";
 import { isManagerRole, readSession } from "@/lib/staff-auth";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { malawiDatePart } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -63,6 +64,7 @@ export async function POST(request: Request) {
       })
       .returning();
 
+    revalidateLiveContent();
     await logAudit({
       action: "ROOM_BLOCKED",
       entity: "room",
@@ -94,6 +96,7 @@ export async function DELETE(request: Request) {
   const [row] = await db.select().from(roomBlocksTable).where(eq(roomBlocksTable.id, id)).limit(1);
   if (!row) return NextResponse.json({ error: "Block not found." }, { status: 404 });
   await db.delete(roomBlocksTable).where(eq(roomBlocksTable.id, id));
+  revalidateLiveContent();
   await logAudit({
     action: "ROOM_UNBLOCKED",
     entity: "room",

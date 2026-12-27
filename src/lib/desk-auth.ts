@@ -1,6 +1,4 @@
-// Front-desk / admin console access, in one helper so every v2 route enforces
-// the same rule: auditors read everything and change nothing, staff act on the
-// desk work, admins do everything.
+// Operations routes are available only to the manager roles in the unified portal.
 
 import { NextResponse } from "next/server";
 import { isManagerRole, isMotelManagerRole, isRestaurantManagerRole, isSuperAdminRole, readSession, sessionLabel, type SessionUser } from "@/lib/staff-auth";
@@ -14,6 +12,9 @@ export async function deskActor(request: Request, opts: { write?: boolean } = {}
     return {
       error: NextResponse.json({ error: "Auditors can read everything but change nothing." }, { status: 403 }),
     } as const;
+  }
+  if (!isManagerRole(user.role)) {
+    return { error: NextResponse.json({ error: "Manager access required." }, { status: 403 }) } as const;
   }
   return { user: user as SessionUser, label: sessionLabel(user) } as const;
 }

@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { boolean, check, integer, jsonb, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { boolean, check, index, integer, jsonb, pgTable, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 
 export const roomTypesTable = pgTable("room_types", {
   id: varchar("id", { length: 64 }).primaryKey(),
@@ -32,6 +32,7 @@ export const bookings = pgTable("bookings", {
   id: varchar("id", { length: 36 }).primaryKey(),
   reference: varchar("reference", { length: 32 }).notNull().unique(),
   bookingNumber: varchar("booking_number", { length: 16 }), // e.g. BK-2026-0011 (human reference)
+  bookingSource: varchar("booking_source", { length: 20 }).notNull().default("direct"), // direct | walk_in
   roomTypeId: varchar("room_type_id", { length: 64 }).notNull(),
   roomType: varchar("room_type", { length: 120 }).notNull(),
   checkIn: varchar("check_in", { length: 10 }).notNull(), // YYYY-MM-DD
@@ -154,7 +155,33 @@ export const invoicesTable = pgTable("invoices", {
   paymentInstructions: text("payment_instructions"),
   sentToEmail: varchar("sent_to_email", { length: 180 }),
   sentAt: timestamp("sent_at", { withTimezone: true }),
+  issuedAt: timestamp("issued_at", { withTimezone: true }).defaultNow().notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const quoteRequestsTable = pgTable("quote_requests", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  quoteNumber: varchar("quote_number", { length: 32 }).notNull().unique(),
+  companyName: varchar("company_name", { length: 180 }),
+  contactName: varchar("contact_name", { length: 160 }).notNull(),
+  contactEmail: varchar("contact_email", { length: 180 }),
+  contactPhone: varchar("contact_phone", { length: 40 }),
+  checkIn: varchar("check_in", { length: 10 }).notNull(),
+  checkOut: varchar("check_out", { length: 10 }).notNull(),
+  roomsCount: integer("rooms_count").notNull(),
+  guestsCount: integer("guests_count").notNull(),
+  roomLinesJson: text("room_lines_json").notNull().default("[]"),
+  subtotal: integer("subtotal").notNull(),
+  taxAmount: integer("tax_amount").notNull(),
+  totalAmount: integer("total_amount").notNull(),
+  taxInclusive: boolean("tax_inclusive").notNull(),
+  availabilityNote: text("availability_note").notNull(),
+  notes: text("notes"),
+  status: varchar("status", { length: 24 }).notNull().default("requested"), // requested | quoted | accepted | declined
+  validUntil: timestamp("valid_until", { withTimezone: true }).notNull(),
+  createdById: varchar("created_by_id", { length: 36 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 // Staff accounts + roles. Admins have full control; staff can only
@@ -460,6 +487,9 @@ export const ordersTable = pgTable("orders", {
   roomSessionId: varchar("room_session_id", { length: 36 }),
   note: text("note"),
   total: integer("total").notNull().default(0),
+  taxAmount: integer("tax_amount").notNull().default(0),
+  taxRateBp: integer("tax_rate_bp"),
+  taxInclusive: boolean("tax_inclusive"),
   placedByLabel: varchar("placed_by_label", { length: 160 }),
   placedAt: timestamp("placed_at", { withTimezone: true }).defaultNow().notNull(),
   acceptedAt: timestamp("accepted_at", { withTimezone: true }),
@@ -470,7 +500,9 @@ export const ordersTable = pgTable("orders", {
   rejectedReason: text("rejected_reason"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  check("orders_tax_amount_valid", sql`${table.taxAmount} >= 0 and ${table.taxAmount} <= ${table.total}`),
+]);
 
 export const orderItemsTable = pgTable("order_items", {
   id: varchar("id", { length: 36 }).primaryKey(),
@@ -615,6 +647,8 @@ export const expensesTable = pgTable("expenses", {
   category: varchar("category", { length: 32 }).notNull().default("other"), // cleaning|food|bar_stock|maintenance|salary|utility|other
   description: text("description").notNull(),
   amount: integer("amount").notNull(),
+  vatAmount: integer("vat_amount").notNull().default(0),
+  vatInvoiceNumber: varchar("vat_invoice_number", { length: 96 }),
   paidTo: varchar("paid_to", { length: 160 }),
   method: varchar("method", { length: 24 }).notNull().default("cash"), // cash|bank|m_pesa|airtel_money|card|other
   receiptUrl: text("receipt_url"),
@@ -623,7 +657,49 @@ export const expensesTable = pgTable("expenses", {
   createdBy: varchar("created_by", { length: 160 }),
   note: text("note"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  check("expenses_vat_amount_nonnegative", sql`${table.vatAmount} >= 0 and ${table.vatAmount} <= ${table.amount}`),
+  check("expenses_vat_invoice_required", sql`${table.vatAmount} = 0 or ${table.vatInvoiceNumber} is not null`),
+]);
+
+export const mraTaxPeriodsTable = pgTable("mra_tax_periods", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  periodFrom: varchar("period_from", { length: 10 }).notNull(),
+  periodTo: varchar("period_to", { length: 10 }).notNull(),
+  grossSales: integer("gross_sales").notNull().default(0),
+  recordedSalesBase: integer("recorded_sales_base").notNull().default(0),
+  outputVat: integer("output_vat").notNull().default(0),
+  inputVatCredit: integer("input_vat_credit").notNull().default(0),
+  netVatDue: integer("net_vat_due").notNull().default(0),
+  unclassifiedSales: integer("unclassified_sales").notNull().default(0),
+  guestCount: integer("guest_count").notNull().default(0),
+  roomNights: integer("room_nights").notNull().default(0),
+  activityCount: integer("activity_count").notNull().default(0),
+  snapshotJson: text("snapshot_json").notNull(),
+  preparedBy: varchar("prepared_by", { length: 160 }).notNull(),
+  preparedAt: timestamp("prepared_at", { withTimezone: true }).defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("mra_tax_periods_range_unique").on(table.periodFrom, table.periodTo),
+  check("mra_tax_periods_valid_range", sql`${table.periodFrom} <= ${table.periodTo}`),
+  check("mra_tax_periods_amounts_nonnegative", sql`${table.grossSales} >= 0 and ${table.recordedSalesBase} >= 0 and ${table.outputVat} >= 0 and ${table.inputVatCredit} >= 0 and ${table.unclassifiedSales} >= 0`),
+]);
+
+export const mraTaxRemittancesTable = pgTable("mra_tax_remittances", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  periodId: varchar("period_id", { length: 36 }).notNull().references(() => mraTaxPeriodsTable.id, { onDelete: "restrict" }),
+  amount: integer("amount").notNull(),
+  paidOn: varchar("paid_on", { length: 10 }).notNull(),
+  paymentReference: varchar("payment_reference", { length: 96 }).notNull(),
+  method: varchar("method", { length: 24 }).notNull().default("bank"),
+  recordedBy: varchar("recorded_by", { length: 160 }).notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("mra_tax_remittances_period_idx").on(table.periodId, table.paidOn),
+  check("mra_tax_remittances_amount_positive", sql`${table.amount} > 0`),
+]);
 
 // DATED BLOCKS — a room that must not be sold for a window of nights: deep clean,
 // painting, a plumbing repair, or the owner holding a room. Kept separate from
@@ -647,6 +723,8 @@ export type GuestAccount = typeof guestAccountsTable.$inferSelect;
 export type GuestSession = typeof guestSessionsTable.$inferSelect;
 export type ActivationToken = typeof activationTokensTable.$inferSelect;
 export type Payment = typeof paymentsTable.$inferSelect;
+export type MraTaxPeriod = typeof mraTaxPeriodsTable.$inferSelect;
+export type MraTaxRemittance = typeof mraTaxRemittancesTable.$inferSelect;
 export type NotificationLogRow = typeof notificationLogTable.$inferSelect;
 // The ROOM SESSION — the second guest path (addendum "two guest paths").
 //

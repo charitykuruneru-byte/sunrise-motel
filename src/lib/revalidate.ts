@@ -1,14 +1,10 @@
 // ONE PLACE THAT DECIDES WHAT MUST BE RE-RENDERED AFTER A WRITE.
 //
-// Next.js keeps two caches that made a posted image or event look "not saved":
-//   1. the server's route/data cache, and
-//   2. the App Router's *client* RSC payload, which is reused for prefetched and
-//      back/forward navigations (that is the "I posted it, and the page still
-//      shows the old list, refresh it a few times" symptom).
+// Write APIs use this shared path list so the next visit to any affected page
+// renders fresh server data instead of reusing stale route output.
 //
-// `revalidatePath` clears both for the paths it names, so every write API calls
-// this one function instead of each route inventing its own list — and a new page
-// only has to be added here to be covered everywhere.
+// Route-handler revalidation does not push updates into already-open tabs or
+// refetch client-owned state; those views need their own refresh or polling.
 import { revalidatePath } from "next/cache";
 
 /** Every page that can show content from the database. */
@@ -28,8 +24,8 @@ const LIVE_PATHS = [
 ] as const;
 
 /**
- * Call this after ANY successful insert/update/delete (and after an upload).
- * It is cheap: it invalidates cache entries, it does not rebuild pages.
+ * Call this after successful writes that can affect content elsewhere in the app.
+ * Revalidation invalidates cached output; it does not rebuild pages immediately.
  */
 export function revalidateLiveContent() {
   for (const path of LIVE_PATHS) revalidatePath(path);

@@ -90,3 +90,11 @@
     box-shadow: 0 7px 24px rgba(43, 36, 31, 0.08);
   }
 }
+
+.desk-console-shell.embedded-admin-operations .desk-workspace-layout {
+  display: grid;
+  width: 100%;
+  max-width: none;
+  margin: 0;
+  padding: 0;
+}

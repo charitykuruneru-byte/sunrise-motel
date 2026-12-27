@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { AdminActionGuideProvider } from "@/components/admin/action-guides";
 
 /**
  * The manager portal gets its OWN web app manifest, so installing it from Chrome
@@ -25,5 +26,5 @@ export const viewport: Viewport = {
 };
 
 export default function AdminLayout({ children }: { children: ReactNode }) {
-  return children;
+  return <AdminActionGuideProvider>{children}</AdminActionGuideProvider>;
 }

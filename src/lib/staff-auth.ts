@@ -1,5 +1,6 @@
 // Staff auth: session cookies + staff lookups.
-// Roles: "admin" (full control) vs "staff" (operational desk only) vs "auditor" (read everything).
+// The unified administrator portal accepts manager roles only. Staff/auditor accounts
+// remain in the directory but cannot open the portal or its operational APIs.
 // Password hashing lives in ./password and is re-exported below.
 //
 // ADDENDUM (admin & staff dashboards, §5 the authority matrix): every admin-only block is
@@ -137,7 +138,7 @@ export async function readSession(request: Request): Promise<SessionUser | null>
       .from(staffTable)
       .where(eq(staffTable.id, user.id))
       .limit(1);
-    if (!staff || !staff.isActive || staff.isDeleted) return null;
+    if (!staff || !staff.isActive || staff.isDeleted || !isManagerRole(staff.role)) return null;
     return {
       id: staff.id,
       staffCode: staff.staffCode,

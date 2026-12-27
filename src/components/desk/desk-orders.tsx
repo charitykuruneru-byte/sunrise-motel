@@ -1,7 +1,7 @@
 "use client";
 
-import { Loader2, Timer, UtensilsCrossed } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Loader2, RefreshCw, Timer, UtensilsCrossed } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, BTN, BTN_DANGER, BTN_PRIMARY, CARD, INPUT, money, ORDER_STATUS_LABEL } from "./shared";
 
 type OrderLine = { id: string; name: string; qty: number; unitPrice: number; amount: number; status: string };
@@ -43,6 +43,12 @@ export default function DeskOrders({
   const [history, setHistory] = useState<Order[]>([]);
   const [totals, setTotals] = useState({ live: 0, revenueToday: 0, voids: 0 });
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
+  const [query, setQuery] = useState("");
+  const [overdueOnly, setOverdueOnly] = useState(false);
   const [rejectFor, setRejectFor] = useState<string | null>(null);
   const [reason, setReason] = useState("");
   const [menuImages, setMenuImages] = useState<Record<string, string>>({});
@@ -52,37 +58,46 @@ export default function DeskOrders({
   const seenPreorders = useRef<string[] | null>(null);
 
   const load = useCallback(async () => {
-    const data = await api<{
-      board: Record<string, Order[]>;
-      history: Order[];
-      totals: { live: number; revenueToday: number; voids: number };
-    }>("/api/desk/orders");
-    const preorderIds = (data.board.preorders ?? []).map((order) => order.id);
-    if (seenPreorders.current && soundEnabledRef.current && preorderIds.some((id) => !seenPreorders.current?.includes(id))) {
-      const context = audioContext.current;
-      if (context?.state === "running") {
-        const oscillator = context.createOscillator();
-        const gain = context.createGain();
-        oscillator.frequency.value = 880;
-        gain.gain.value = 0.08;
-        oscillator.connect(gain);
-        gain.connect(context.destination);
-        oscillator.start();
-        oscillator.stop(context.currentTime + 0.2);
+    try {
+      const data = await api<{
+        board: Record<string, Order[]>;
+        history: Order[];
+        totals: { live: number; revenueToday: number; voids: number };
+      }>("/api/desk/orders");
+      const preorderIds = (data.board.preorders ?? []).map((order) => order.id);
+      if (seenPreorders.current && soundEnabledRef.current && preorderIds.some((id) => !seenPreorders.current?.includes(id))) {
+        const context = audioContext.current;
+        if (context?.state === "running") {
+          const oscillator = context.createOscillator();
+          const gain = context.createGain();
+          oscillator.frequency.value = 880;
+          gain.gain.value = 0.08;
+          oscillator.connect(gain);
+          gain.connect(context.destination);
+          oscillator.start();
+          oscillator.stop(context.currentTime + 0.2);
+        }
       }
+      seenPreorders.current = preorderIds;
+      setBoard(data.board);
+      setHistory(data.history);
+      setTotals(data.totals);
+      setLoadError("");
+      setUpdatedAt(new Date());
+    } catch (error) {
+      setLoadError(error instanceof Error ? error.message : "Could not load orders.");
+      throw error;
+    } finally {
+      setLoading(false);
     }
-    seenPreorders.current = preorderIds;
-    setBoard(data.board);
-    setHistory(data.history);
-    setTotals(data.totals);
   }, []);
 
   useEffect(() => {
-    void load();
-    const refresh = window.setInterval(() => {
+    void load().catch(() => {});
+    const refreshInterval = window.setInterval(() => {
       void load().catch((error) => setToast(error instanceof Error ? error.message : "Could not refresh orders."));
     }, 20_000);
-    return () => window.clearInterval(refresh);
+    return () => window.clearInterval(refreshInterval);
   }, [load, setToast]);
 
   useEffect(() => { soundEnabledRef.current = soundEnabled; }, [soundEnabled]);
@@ -118,6 +133,35 @@ export default function DeskOrders({
   const act = (order: Order, action: string, label: string) =>
     run(label, () => api("/api/desk/orders", { method: "PATCH", body: JSON.stringify({ orderId: order.id, action }) }));
 
+  const matchesOrder = useCallback((order: Order) => {
+    const term = query.trim().toLowerCase();
+    const searchMatches = !term || [
+      order.orderNumber,
+      order.roomNumber,
+      order.guestName,
+      order.service,
+      order.note,
+      ...order.items.map((item) => item.name),
+    ].some((value) => value?.toLowerCase().includes(term));
+    return searchMatches && (!overdueOnly || order.overdue);
+  }, [overdueOnly, query]);
+
+  const visibleCount = useMemo(
+    () => Object.values(board).flat().filter(matchesOrder).length,
+    [board, matchesOrder],
+  );
+
+  const refreshOrders = async () => {
+    setRefreshing(true);
+    try {
+      await load();
+    } catch (error) {
+      setToast(error instanceof Error ? `Orders could not refresh: ${error.message}` : "Orders could not refresh.");
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const toggleSound = async () => {
     if (soundEnabled) {
       setSoundEnabled(false);
@@ -149,14 +193,39 @@ export default function DeskOrders({
           <button type="button" className={BTN} onClick={() => void toggleSound()}>{soundEnabled ? "Sound on" : "Enable sound"}</button>
         </div>
         <div className="desk-orders-wait-note"><Timer size={13} /> Orders waiting over 20 minutes are highlighted.</div>
+        <div className="desk-order-toolbar">
+          <label className="desk-order-search">
+            <span className="sr-only">Search orders</span>
+            <input
+              className={INPUT}
+              type="search"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+              placeholder="Search guest, room, order or meal"
+            />
+          </label>
+          <div className="desk-order-filter" aria-label="Order filters">
+            <button type="button" aria-pressed={!overdueOnly} onClick={() => setOverdueOnly(false)}>All orders</button>
+            <button type="button" aria-pressed={overdueOnly} onClick={() => setOverdueOnly(true)}>Needs attention</button>
+          </div>
+          <span className="desk-order-live-status" role="status">
+            {loading ? "Loading orders…" : updatedAt ? `Live · updated ${updatedAt.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "Live"}
+          </span>
+          <button type="button" className={BTN} onClick={() => void refreshOrders()} disabled={refreshing || busy}>
+            {refreshing ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+            Refresh
+          </button>
+        </div>
       </section>
-      {(board.preorders ?? []).length > 0 && (
+      {loadError && <p className="desk-workspace-error" role="alert">Order data could not be refreshed: {loadError}</p>}
+      {loading && visibleCount === 0 && <p className="desk-workspace-loading" role="status">Loading the live order board…</p>}
+      {(board.preorders ?? []).filter(matchesOrder).length > 0 && (
         <section className={`${CARD} border border-amber-400/40 bg-amber-950/20`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <div><h3 className="font-bold text-amber-100">Late-arrival pre-orders</h3><p className="text-xs text-white/60">Confirm these takeaway orders before the guest arrives.</p></div>
           </div>
           <div className="grid gap-3 md:grid-cols-2">
-            {(board.preorders ?? []).map((order) => (
+            {(board.preorders ?? []).filter(matchesOrder).map((order) => (
               <article key={order.id} className="rounded-xl border border-amber-400/30 bg-black/20 p-3 text-sm text-white">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div><strong>{order.orderNumber} · {order.guestName ?? "Guest"}</strong><p className="text-xs text-white/70">{order.guestPhone ?? "No phone provided"} · {order.waitingMinutes} min ago</p></div>
@@ -173,17 +242,21 @@ export default function DeskOrders({
         </section>
       )}
       <section className="desk-order-board grid gap-3 lg:grid-cols-4">
-        {COLUMNS.map((column) => (
+        {COLUMNS.map((column) => {
+          const columnOrders = (board[column.key] ?? []).filter(matchesOrder);
+          return (
           <div key={column.key} className={CARD}>
             <h3 className={`desk-order-column-heading desk-order-column-${column.key} mb-2 text-xs font-bold uppercase tracking-wide text-white/60`}>
               <span>{column.label}</span>
-              <span className="desk-order-column-count">{board[column.key]?.length ?? 0}</span>
+              <span className="desk-order-column-count">{columnOrders.length}</span>
             </h3>
             <div className="space-y-2">
-              {(board[column.key] ?? []).length === 0 && (
-                <p className="desk-order-empty">No {column.label.toLowerCase()} orders right now.</p>
+              {columnOrders.length === 0 && (
+                <p className="desk-order-empty">
+                  {query || overdueOnly ? "No orders match this view." : `No ${column.label.toLowerCase()} orders right now.`}
+                </p>
               )}
-              {(board[column.key] ?? []).map((order) => (
+              {columnOrders.map((order) => (
                 <div
                   key={order.id}
                   className={`desk-order-card rounded border p-2.5 text-xs ${
@@ -274,7 +347,8 @@ export default function DeskOrders({
               ))}
             </div>
           </div>
-        ))}
+          );
+        })}
       </section>
 
       <section className={`${CARD} desk-order-history`}>
@@ -283,11 +357,13 @@ export default function DeskOrders({
             <h3>Recent order history</h3>
             <p>Delivered and rejected orders</p>
           </div>
-          <span>{Math.min(history.length, 25)} of {history.length}</span>
+          <span>{Math.min(history.filter(matchesOrder).length, 25)} of {history.filter(matchesOrder).length}</span>
         </div>
         <div className="desk-order-history-list">
-          {history.length === 0 && <p className="desk-order-empty">Completed orders will appear here.</p>}
-          {history.slice(0, 25).map((order) => (
+          {history.filter(matchesOrder).length === 0 && (
+            <p className="desk-order-empty">{query || overdueOnly ? "No completed orders match this view." : "Completed orders will appear here."}</p>
+          )}
+          {history.filter(matchesOrder).slice(0, 25).map((order) => (
             <div key={order.id} className="desk-order-history-row">
               <div className="desk-order-history-main">
                 <strong>{order.orderNumber}</strong>

@@ -4,6 +4,7 @@ import { asc, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { mealNotificationSettingsTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { isSuperAdminRole, readSession, sessionLabel } from "@/lib/staff-auth";
 
 export const dynamic = "force-dynamic";
@@ -105,6 +106,7 @@ export async function POST(request: Request) {
       ip: clientIp(request),
       metadata: { mealType: setting.mealType, startTime: setting.startTime, endTime: setting.endTime },
     });
+    revalidateLiveContent();
     return NextResponse.json({ setting }, { status: 201 });
   } catch (error) {
     console.error("Custom meal alert create failed", error);
@@ -125,6 +127,7 @@ export async function PATCH(request: Request) {
         .where(eq(mealNotificationSettingsTable.id, id))
         .returning();
       if (!setting) return NextResponse.json({ error: "Meal alert not found." }, { status: 404 });
+      revalidateLiveContent();
       return NextResponse.json({ setting });
     }
 
@@ -145,6 +148,7 @@ export async function PATCH(request: Request) {
       ip: clientIp(request),
       metadata: { mealType: setting.mealType, enabled: setting.enabled, startTime: setting.startTime, endTime: setting.endTime },
     });
+    revalidateLiveContent();
     return NextResponse.json({ setting });
   } catch (error) {
     console.error("Meal alert update failed", error);

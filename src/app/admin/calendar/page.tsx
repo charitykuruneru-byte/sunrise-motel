@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { adminFetch as fetch } from "@/lib/admin-action-client";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { ArrowLeft, Calendar, Loader2, RefreshCw, Shield, Trash2 } from "lucide-react";
 import { AdminPageFrame } from "@/components/admin/admin-navigation";
@@ -39,6 +41,17 @@ function nightsInRange(start: string, end: string) {
 }
 
 export default function CalendarPage() {
+  return (
+    <Suspense fallback={<AdminPageFrame><main className="manager-tool-page">Loading room operations…</main></AdminPageFrame>}>
+      <CalendarPageContent />
+    </Suspense>
+  );
+}
+
+function CalendarPageContent() {
+  const searchParams = useSearchParams();
+  const requestedView = searchParams.get("view");
+  const view = requestedView === "unassigned" || requestedView === "room-blocks" ? requestedView : "availability";
   const [days, setDays] = useState<string[]>([]);
   const [rooms, setRooms] = useState<GridRoom[]>([]);
   const [stays, setStays] = useState<Stay[]>([]);
@@ -166,20 +179,20 @@ export default function CalendarPage() {
   };
 
   return (
-    <AdminPageFrame>
+    <AdminPageFrame managementSubsection={view}>
     <div className="sunrise-app-root">
       <main className="manager-tool-page" style={{ maxWidth: 1100, margin: "0 auto", padding: "32px 16px 96px" }}>
         <div className="calendar-page-heading">
           <div>
             <Link href="/admin" className="calendar-back-link"><ArrowLeft size={14} /> Manager dashboard</Link>
             <span className="eyebrow"><span className="eyebrow-line" /> ROOM OPERATIONS</span>
-            <h1 className="hero-headline" style={{ marginTop: 8 }}>Room calendar</h1>
-            <p className="hero-description">Thirty nights across every physical room. Assign stays and block maintenance dates from the same live inventory.</p>
+            <h1 className="hero-headline" style={{ marginTop: 8 }}>{view === "unassigned" ? "Unassigned stays" : view === "room-blocks" ? "Room blocks" : "Room availability"}</h1>
+            <p className="hero-description">{view === "unassigned" ? "Assign each confirmed stay to a physical room that is available for its dates." : view === "room-blocks" ? "Take rooms off sale for maintenance or operational holds, and release them when ready." : "Review thirty nights across physical rooms, spot open inventory and resolve room assignments."}</p>
           </div>
           <div className="calendar-date-summary"><Calendar size={16} /><span>Today</span><strong>{today || "Loading…"}</strong></div>
         </div>
 
-        <form onSubmit={block} className="form-fields-group calendar-block-form" style={{ marginTop: 20 }}>
+        {view !== "unassigned" ? <form onSubmit={block} className="form-fields-group calendar-block-form" style={{ marginTop: 20 }}>
           <div className="calendar-form-heading"><div><span className="user-section-kicker">INVENTORY CONTROL</span><h2>Block room nights</h2><p>Blocked dates are removed from public availability.</p></div></div>
           <div className="form-grid-2">
             <label className="form-input-label"><span>Room</span>
@@ -203,11 +216,12 @@ export default function CalendarPage() {
           <button type="submit" className="admin-btn admin-btn-primary" disabled={busy}>
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Calendar size={14} />} Block those nights
           </button>
-        </form>
+        </form> : null}
 
         {error ? <div className="booking-error-banner" style={{ marginTop: 16 }}><Shield size={14} /><span>{error}</span></div> : null}
         {notice ? <div className="booking-error-banner" style={{ marginTop: 16, borderColor: "var(--sage)" }}><span>{notice}</span></div> : null}
 
+        {view === "availability" ? <>
         <div className="section-toolbar calendar-grid-toolbar" style={{ marginTop: 24 }}>
           <div className="toolbar-info"><h2>Room × night</h2><p>Stay dates are shown per physical room; unassigned bookings are listed below.</p></div>
           <button className="admin-btn" type="button" disabled={busy} onClick={() => void load()}><RefreshCw size={14} /> Refresh</button>
@@ -257,9 +271,10 @@ export default function CalendarPage() {
             </tbody>
           </table>}
         </div>
+        </> : null}
 
 
-        {unassigned.length > 0 ? (
+        {view !== "room-blocks" && (unassigned.length > 0 || view === "unassigned") ? (
           <div style={{ marginTop: 16 }}>
             <div className="toolbar-info" style={{ fontSize: 13 }}>
               <strong>{unassigned.length} booking(s) with no room chosen yet</strong> — they hold a room <em>type</em>, not a room, so they sit in no row
@@ -284,10 +299,12 @@ export default function CalendarPage() {
                   </div>
                 </div>
               ))}
+              {unassigned.length === 0 ? <p className="empty-state">No confirmed stays need a room assignment.</p> : null}
             </div>
           </div>
         ) : null}
 
+        {view !== "unassigned" ? <>
         <div className="section-toolbar" style={{ marginTop: 28 }}>
           <div className="toolbar-info"><h2>Blocks holding rooms back</h2><p>Nothing here means every room is on sale for every night.</p></div>
         </div>
@@ -302,6 +319,7 @@ export default function CalendarPage() {
           ))}
           {blocks.length === 0 ? <p className="empty-state">No blocks — every room is sellable.</p> : null}
         </div>
+        </> : null}
       </main>
     </div>
     </AdminPageFrame>

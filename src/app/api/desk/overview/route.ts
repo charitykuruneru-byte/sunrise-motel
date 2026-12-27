@@ -42,7 +42,9 @@ export async function GET(request: Request) {
     const live = allBookings.filter((b) => !["cancelled", "released_unpaid"].includes(b.status));
     const arrivals = live.filter((b) => b.checkIn === today && ["pending", "awaiting_payment", "confirmed"].includes(b.status));
     const departures = allBookings.filter((b) => b.checkOut === today && b.status === "checked_in");
-    const inHouse = allBookings.filter((b) => b.status === "checked_in");
+    const inHouse = allBookings.filter(
+      (b) => b.status === "checked_in" && b.checkIn <= today && today <= b.checkOut,
+    );
     const unassigned = arrivals.filter((b) => !b.assignedRoomId && !b.assignedRoom);
 
     const sellableRooms = rooms.filter((r) => r.isActive && r.state !== "out_of_order");

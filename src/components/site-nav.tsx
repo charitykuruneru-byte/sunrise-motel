@@ -18,43 +18,34 @@ import {
   Wifi,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SunriseLogo } from "@/components/sunrise-logo";
 import { MealAlertBell } from "@/components/meal-notifications";
 
 /**
- * THE SITE NAVIGATION — three tiers, not one flat row.
- * (addendum "navigation & image standards", Part 2)
+ * Public navigation separates the motel's main destinations from booking,
+ * guest-service, staff, and contact links so guests can scan the menu quickly.
  *
- *  Tier 1  utility bar     front desk · get the app · manager portal
- *  Tier 2  primary nav     Home · Stay · Dine · Unwind · Connect · Gallery
- *                          — six items, and the two brand names that mean
- *                          nothing to a stranger ("Unwind", "Connect") carry
- *                          a descriptor underneath on desktop.
- *  Tier 3  action cluster  Check availability (button) · Track booking (link)
- *
- * Rules encoded here: relative links only (no localhost:3000 in a link, ever),
- * the current page is marked, the logo links home but the Home label still
- * exists, exactly one primary button per view, the manager portal is a text
- * link and never competes with Check availability, and on mobile a sticky bar
- * keeps the booking one tap away from anywhere on the page.
+ * The desktop header prioritizes destinations and availability; the responsive
+ * menu groups the remaining actions without hiding the manager portal or contact
+ * options. Internal keys keep existing page-level active props stable.
  */
 
 export const WHATSAPP_NUMBER = "265998688332";
 export const whatsappLink = (message: string) => `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
 export const WHATSAPP_DEFAULT = whatsappLink("Hello Sunrise Motel, I would like to make an enquiry.");
 
-type NavItem = { label: string; href: string; sub?: string; icon: typeof Home };
+type NavItem = { key: string; label: string; href: string; sub?: string; icon: typeof Home };
 
 const PRIMARY: NavItem[] = [
-  { label: "Home", href: "/", icon: Home },
-  { label: "Stay", href: "/stay", sub: "Rooms & availability", icon: BedDouble },
-  { label: "Dine", href: "/menu", sub: "Restaurant & live menu", icon: Utensils },
-  { label: "Unwind", href: "/unwind", sub: "Events, braai & lounge", icon: Waves },
-  { label: "Connect", href: "/connect", sub: "Wi-Fi & workspace", icon: Wifi },
-  { label: "Gallery", href: "/gallery", icon: Layers },
+  { key: "Home", label: "Home", href: "/", icon: Home },
+  { key: "Stay", label: "Rooms", href: "/stay", sub: "Accommodation & availability", icon: BedDouble },
+  { key: "Dine", label: "Dining", href: "/menu", sub: "Restaurant menu", icon: Utensils },
+  { key: "Unwind", label: "Events", href: "/unwind", sub: "Braai, live events & lounge", icon: Waves },
+  { key: "Connect", label: "Guest Wi-Fi", href: "/connect", sub: "Internet & workspace", icon: Wifi },
+  { key: "Gallery", label: "Gallery", href: "/gallery", icon: Layers },
 ];
 
 export default function SiteNav({
@@ -79,10 +70,20 @@ export default function SiteNav({
       const route = item.href.split("/")[1] ?? "";
       return route && route === clean;
     });
-    return match?.label ?? "Home";
+    return match?.key ?? null;
   })();
 
+  const isUtilityActive = (href: string) => pathname === href || Boolean(pathname?.startsWith(`${href}/`));
   const closeMenu = () => setOpen(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setOpen(false);
+    };
+    window.addEventListener("keydown", closeOnEscape);
+    return () => window.removeEventListener("keydown", closeOnEscape);
+  }, [open]);
 
   return (
     <div className="site-nav-root">
@@ -97,7 +98,7 @@ export default function SiteNav({
           </span>
           <div className="utility-right">
             <a href="/app" className="utility-link">
-              <Smartphone size={12} className="accent-orange" /> Get the app
+              <Smartphone size={12} className="accent-orange" /> Download the app
             </a>
           </div>
         </div>
@@ -112,42 +113,54 @@ export default function SiteNav({
             <SunriseLogo size="small" animated theme="dark" />
           </Link>
 
-          <nav className={`header-nav-menu site-primary-nav ${open ? "is-visible" : ""}`} aria-label="Main navigation">
-            {PRIMARY.map((item) => {
-              const Icon = item.icon;
-              const isActive = resolvedActive === item.label;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  className={`site-nav-item ${isActive ? "is-active" : ""}`}
-                  aria-current={isActive ? "page" : undefined}
-                  onClick={closeMenu}
-                >
-                  <span className="nav-item-main">
-                    <Icon size={16} /> {item.label}
-                  </span>
-                  {item.sub && <small className="nav-item-sub">{item.sub}</small>}
-                </Link>
-              );
-            })}
+          <nav id="site-primary-navigation" className={`header-nav-menu site-primary-nav ${open ? "is-visible" : ""}`} aria-label="Main navigation">
+            <div className="nav-primary-links" role="group" aria-label="Explore Sunrise Motel">
+              <p className="nav-drawer-section-label">Explore</p>
+              {PRIMARY.map((item) => {
+                const Icon = item.icon;
+                const isActive = resolvedActive === item.key;
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    className={`site-nav-item ${isActive ? "is-active" : ""}`}
+                    aria-current={isActive ? "page" : undefined}
+                    onClick={closeMenu}
+                  >
+                    <span className="nav-item-main">
+                      <Icon size={16} /> {item.label}
+                    </span>
+                    {item.sub && <small className="nav-item-sub">{item.sub}</small>}
+                  </Link>
+                );
+              })}
+            </div>
 
-            {/* Utilities belong in the drawer, never in the primary row */}
-            <span className="nav-divider" aria-hidden="true" />
-            <Link href="/track" className={`nav-utility-link ${resolvedActive === "Track" ? "is-active" : ""}`} onClick={closeMenu}>
-              <Search size={15} /> Track booking
-            </Link>
-            <Link href="/app" className="nav-utility-link" onClick={closeMenu}>
-              <Smartphone size={15} /> Get the app
-            </Link>
-            <Link href="/room" className="nav-utility-link" onClick={closeMenu}>
-              <BriefcaseBusiness size={15} /> Order to your room
-            </Link>
-            <Link href="/admin" className="nav-utility-link admin-nav-link" onClick={closeMenu}>
-              <ShieldCheck size={15} /> Manager portal
-            </Link>
-            <span className="nav-divider" aria-hidden="true" />
-            <div className="nav-drawer-contact">
+            <div className="nav-utility-section" role="group" aria-label="Booking and guest services">
+              <p className="nav-drawer-section-label">Bookings &amp; guest services</p>
+              <Link href="/track" className={`nav-utility-link ${isUtilityActive("/track") ? "is-active" : ""}`} aria-current={isUtilityActive("/track") ? "page" : undefined} onClick={closeMenu}>
+                <Search size={15} /> Track a booking
+              </Link>
+              <Link href="/quote" className={`nav-utility-link ${isUtilityActive("/quote") ? "is-active" : ""}`} aria-current={isUtilityActive("/quote") ? "page" : undefined} onClick={closeMenu}>
+                <BriefcaseBusiness size={15} /> Group bookings &amp; quotes
+              </Link>
+              <Link href="/app" className={`nav-utility-link ${isUtilityActive("/app") ? "is-active" : ""}`} aria-current={isUtilityActive("/app") ? "page" : undefined} onClick={closeMenu}>
+                <Smartphone size={15} /> Download the app
+              </Link>
+              <Link href="/room" className={`nav-utility-link ${isUtilityActive("/room") ? "is-active" : ""}`} aria-current={isUtilityActive("/room") ? "page" : undefined} onClick={closeMenu}>
+                <BriefcaseBusiness size={15} /> Room service &amp; guest support
+              </Link>
+            </div>
+
+            <div className="nav-staff-section" role="group" aria-label="Staff access">
+              <p className="nav-drawer-section-label">Staff</p>
+              <Link href="/admin" className={`nav-utility-link admin-nav-link ${isUtilityActive("/admin") ? "is-active" : ""}`} aria-current={isUtilityActive("/admin") ? "page" : undefined} onClick={closeMenu}>
+                <ShieldCheck size={15} /> Manager portal
+              </Link>
+            </div>
+
+            <div className="nav-drawer-contact" role="group" aria-label="Contact Sunrise Motel">
+              <p className="nav-drawer-section-label">Contact</p>
               <a href="tel:+265998688332">
                 <Phone size={15} /> Call the front desk
               </a>
@@ -162,17 +175,19 @@ export default function SiteNav({
             <Link href={bookingHref} className="btn-check-availability" onClick={closeMenu}>
               <CalendarCheck size={15} /> Check availability
             </Link>
-            <Link href="/track" className="header-track-link" onClick={closeMenu}>
-              <Search size={14} /> Track booking
+            <Link href="/track" className={`header-track-link ${isUtilityActive("/track") ? "is-active" : ""}`} aria-current={isUtilityActive("/track") ? "page" : undefined} onClick={closeMenu}>
+              <Search size={14} /> Track a booking
             </Link>
             <a href={WHATSAPP_DEFAULT} target="_blank" rel="noreferrer" className="btn-whatsapp-header">
               <MessageCircle size={16} /> <span>WhatsApp</span>
             </a>
             <button
               className="menu-toggle-btn"
+              type="button"
               onClick={() => setOpen((value) => !value)}
               aria-label={open ? "Close menu" : "Open menu"}
               aria-expanded={open}
+              aria-controls="site-primary-navigation"
             >
               {open ? <X size={22} /> : <Menu size={22} />}
             </button>

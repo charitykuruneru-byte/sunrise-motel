@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { DEFAULT_ADMIN_INVITES, createStaffInvitation, type InvitableRole, type InviteOutcome } from "@/lib/staff-invite";
 import { isSuperAdminRole, readSession } from "@/lib/staff-auth";
+import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
 
@@ -77,6 +78,7 @@ export async function POST(request: Request) {
     const invited = results.filter((row) => row.status === "invited").length;
     const granted = results.filter((row) => row.status === "role_granted").length;
     const failed = results.filter((row) => row.status === "invalid" || row.status === "rate_limited").length;
+    if (invited + granted > 0) revalidateLiveContent();
     return NextResponse.json({
       sent: invited + granted,
       failed,

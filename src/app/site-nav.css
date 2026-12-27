@@ -1,11 +1,11 @@
 /* =====================================================================
    SITE NAVIGATION — three tiers, never one flat row.
    (addendum "navigation & image standards", Part 2)
-   Tier 1  utility bar      phone · get the app · manager portal
-   Tier 2  primary nav      Home · Stay · Dine · Unwind · Connect · Gallery
-   Tier 3  action cluster   Check availability (button) · Track booking (link)
-   Mobile: the same drawer, plus a sticky bar that keeps the booking
-   one tap away from anywhere on the page.
+   Tier 1  utility bar      phone · app download
+   Tier 2  primary nav      Home · Rooms · Dining · Events · Guest Wi-Fi · Gallery
+   Tier 3  action cluster   Check availability (button) · Track a booking (link)
+   Responsive menu: grouped destinations, booking and guest-service links,
+   staff access, and contact options.
    All links are relative — absolute localhost URLs break on every deploy.
    ===================================================================== */
 
@@ -17,7 +17,7 @@
 .utility-portal-link { color: rgba(255, 255, 255, 0.66); }
 .utility-portal-link:hover { color: var(--orange); }
 
-/* ---- Tier 2: primary navigation ---- */
+/* ---- Primary destinations ---- */
 .site-header-inner { gap: 18px; }
 .site-primary-nav { gap: 20px; align-items: center; }
 .site-nav-item {
@@ -32,8 +32,9 @@
   min-height: 44px;
   justify-content: center;
   position: relative;
+  text-decoration: none;
 }
-.site-nav-item .nav-item-main { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; color: rgba(255, 255, 255, 0.82); }
+.site-nav-item .nav-item-main { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; letter-spacing: 0.01em; text-transform: none; color: rgba(255, 255, 255, 0.86); }
 .site-nav-item .nav-item-sub { display: block; font-size: 10px; font-weight: 500; letter-spacing: 0; text-transform: none; color: rgba(255, 255, 255, 0.48); }
 .site-nav-item:hover .nav-item-main { color: var(--orange); }
 .site-nav-item:hover .nav-item-sub { color: rgba(255, 255, 255, 0.7); }
@@ -41,7 +42,9 @@
 .site-nav-item.is-active .nav-item-sub { color: rgba(242, 140, 24, 0.8); }
 .site-nav-item.is-active::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; background: var(--orange); border-radius: 2px; }
 
-/* Utility links only exist inside the mobile drawer */
+.nav-primary-links { display: contents; }
+.nav-drawer-section-label { display: none; }
+.nav-utility-section, .nav-staff-section { display: none; }
 .nav-divider, .nav-utility-link, .nav-drawer-contact { display: none; }
 
 /* ---- Tier 3: the action cluster ---- */
@@ -76,93 +79,143 @@
   text-decoration: none;
 }
 .header-track-link:hover { color: var(--orange); }
+.header-track-link.is-active { color: #edc889; }
 
 /* ---- Mobile: sticky bar that carries the primary action everywhere ---- */
 .site-sticky-bar { display: none; }
 
 @media (max-width: 1180px) {
-  .header-nav-menu {
+  .site-nav-root .header-nav-menu {
     display: none;
+    z-index: 55;
     position: absolute;
-    top: 100%;
-    left: 0;
-    right: 0;
+    top: calc(100% + 8px);
+    left: auto;
+    right: max(12px, calc((100vw - 1200px) / 2));
+    width: min(480px, calc(100% - 24px));
+    max-height: calc(100vh - 150px);
+    max-height: calc(100dvh - 150px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
     flex-direction: column;
     align-items: stretch;
-    padding: 16px;
-    gap: 8px;
-    background: #171513;
-    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    margin: 0;
+    padding: 12px;
+    gap: 0;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 16px;
+    background: #183d32;
+    box-shadow: 0 18px 38px rgba(12, 31, 24, 0.28);
   }
-  .header-nav-menu.is-visible { display: flex; }
-  .menu-toggle-btn { display: block; }
-  .site-primary-nav { flex-direction: column; align-items: stretch; gap: 0; margin-left: 0; }
-  .site-nav-item {
+  .site-nav-root .header-nav-menu.is-visible { display: flex; }
+  .site-nav-root .menu-toggle-btn {
+    display: grid;
+    width: 44px;
+    height: 44px;
+    place-items: center;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.07);
+  }
+  .site-nav-root .site-primary-nav { flex-direction: column; align-items: stretch; gap: 0 !important; margin-left: 0; }
+  .nav-primary-links { display: flex; flex-direction: column; gap: 4px; }
+  .nav-drawer-section-label { display: block; padding: 5px 10px 4px; color: #edc889; font-size: 10px; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
+  .site-nav-root .site-primary-nav .site-nav-item {
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
-    gap: 10px;
+    gap: 12px;
     width: 100%;
-    padding: 14px 4px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    min-height: 48px;
+    padding: 9px 10px;
+    border: 0;
+    border-radius: 10px;
+    transition: background 0.16s ease;
   }
-  .site-nav-item.is-active::after { display: none; }
-  .site-nav-item .nav-item-sub { display: none; }
+  .site-nav-root .site-primary-nav .site-nav-item:hover,
+  .site-nav-root .site-primary-nav .site-nav-item:focus-visible { background: rgba(255, 255, 255, 0.08); }
+  .site-nav-root .site-primary-nav .site-nav-item.is-active { background: rgba(237, 200, 137, 0.13); }
+  .site-nav-root .site-primary-nav .site-nav-item.is-active::after { display: none; }
+  .site-nav-root .site-primary-nav .site-nav-item .nav-item-main { font-size: 13px; letter-spacing: 0; text-transform: none; }
+  .site-nav-root .site-primary-nav .site-nav-item .nav-item-sub { display: none; }
 }
 
 @media (max-width: 1050px) {
-  .site-primary-nav { gap: 14px; }
-  .site-nav-item .nav-item-sub { display: none; }
+  .site-nav-root .site-primary-nav { gap: 0 !important; }
 }
 
 @media (max-width: 900px) {
   .utility-location { display: none; }
   .btn-check-availability, .header-track-link { display: none; }
 
-  /* The drawer: every section, then the utilities, then contact. */
-  .site-primary-nav { flex-direction: column; align-items: stretch; gap: 0; margin-left: 0; }
-  .site-nav-item {
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 10px;
-    width: 100%;
-    padding: 14px 4px;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  .site-nav-root .header-nav-menu {
+    width: min(480px, calc(100% - 24px));
+    right: 12px;
+    max-height: calc(100vh - 200px);
+    max-height: calc(100dvh - 200px);
   }
-  .site-nav-item.is-active::after { display: none; }
-  .site-nav-item .nav-item-sub { display: block; font-size: 11px; text-align: right; }
-  .nav-divider { display: block; height: 1px; margin: 12px 0; background: rgba(255, 255, 255, 0.14); }
-  .nav-utility-link {
+  .site-nav-root .site-primary-nav .site-nav-item { flex-direction: column; align-items: flex-start; gap: 3px; }
+  .site-nav-root .site-primary-nav .site-nav-item .nav-item-main { width: 100%; }
+  .site-nav-root .site-primary-nav .site-nav-item .nav-item-sub { display: block !important; max-width: calc(100% - 22px); margin-left: 22px; font-size: 10px; line-height: 1.4; text-align: left; color: rgba(255, 255, 255, 0.67); }
+  .site-nav-root .nav-utility-section,
+  .site-nav-root .nav-staff-section {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .site-nav-root .nav-utility-link {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    min-height: 46px;
-    padding: 0 4px;
+    width: 100%;
+    min-height: 44px;
+    padding: 8px 10px;
+    border: 1px solid transparent;
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.055);
     font-size: 13px;
     font-weight: 600;
     letter-spacing: normal;
     text-transform: none;
     color: rgba(255, 255, 255, 0.82);
+    text-decoration: none;
   }
-  .nav-utility-link:hover { color: var(--orange); }
-  .nav-drawer-contact { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-  .nav-drawer-contact a {
+  .site-nav-root .nav-utility-link:hover,
+  .site-nav-root .nav-utility-link:focus-visible,
+  .site-nav-root .nav-utility-link.is-active { border-color: rgba(237, 200, 137, 0.34); background: rgba(237, 200, 137, 0.12); color: #fff; }
+  .site-nav-root .nav-drawer-contact {
+    display: flex !important;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid rgba(255, 255, 255, 0.14);
+  }
+  .site-nav-root .nav-drawer-contact .nav-drawer-section-label { flex-basis: 100%; }
+  .site-nav-root .nav-drawer-contact a {
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    min-height: 46px;
+    flex: 1 1 160px;
+    min-height: 44px;
     padding: 0 12px;
     border: 1px solid rgba(255, 255, 255, 0.2);
     border-radius: 10px;
+    background: rgba(255, 255, 255, 0.055);
     color: #fff;
     font-size: 13px;
     font-weight: 600;
     letter-spacing: normal;
     text-transform: none;
+    text-decoration: none;
   }
-  .nav-drawer-contact a:hover { border-color: var(--orange); color: var(--orange); }
-  .nav-drawer-contact .drawer-whatsapp { border-color: rgba(37, 211, 102, 0.5); color: #7ee2a8; }
+  .site-nav-root .nav-drawer-contact a:hover,
+  .site-nav-root .nav-drawer-contact a:focus-visible { border-color: #edc889; color: #edc889; }
+  .site-nav-root .nav-drawer-contact .drawer-whatsapp { border-color: rgba(37, 211, 102, 0.5); color: #9de8b8; }
 
   .site-sticky-bar {
     position: fixed;
@@ -317,7 +370,17 @@
   .site-sticky-whatsapp { background: #25d366; color: #ffffff; }
 }
 
+@media (min-width: 540px) and (max-width: 900px) {
+  .site-nav-root .nav-utility-section { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .site-nav-root .nav-utility-section .nav-drawer-section-label { grid-column: 1 / -1; }
+}
+
+@media (max-width: 380px) {
+  .site-nav-root .nav-drawer-contact a { flex-basis: 100%; }
+}
+
 @media (max-width: 560px) {
+  .site-nav-root .utility-right { display: none; }
   .btn-whatsapp-header span { display: none; }
   .utility-item, .utility-link { font-size: 10px; }
   .site-sticky-bar a { font-size: 11px; }

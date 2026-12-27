@@ -439,6 +439,11 @@
   font-weight: 400;
   letter-spacing: -.025em;
 }
+.desk-console-shell.embedded-admin-operations .desk-workspace-content > section[class*="border-white/10"] {
+  border-color: rgba(48, 37, 29, .12) !important;
+  border-radius: 16px !important;
+  box-shadow: 0 5px 20px rgba(43, 36, 31, .035);
+}
 .desk-console-shell aside nav,
 .desk-console-shell nav[aria-label="Front desk sections"] {
   border-color: rgba(48, 37, 29, .12);

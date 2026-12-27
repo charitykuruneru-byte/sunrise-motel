@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { clientIp, logAudit } from "@/lib/audit";
 import { isManagerRole, readSession } from "@/lib/staff-auth";
+import { revalidateLiveContent } from "@/lib/revalidate";
 import { countSubscriptions, sendWebPush, webPushConfigured } from "@/lib/web-push";
 
 export const dynamic = "force-dynamic";
@@ -34,6 +35,7 @@ export async function POST(request: Request) {
     ip: clientIp(request),
     metadata: { sent: result.sent, pruned: result.pruned, failed: result.failed, devices },
   });
+  revalidateLiveContent();
 
   return NextResponse.json({ ...result, devices, configured: await webPushConfigured() });
 }

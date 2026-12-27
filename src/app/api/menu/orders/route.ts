@@ -5,6 +5,8 @@ import { db } from "@/db";
 import { menuItemsTable, orderItemsTable, ordersTable } from "@/db/schema";
 import { nextOrderNumber } from "@/lib/hotel";
 import { malawiDatePart, malawiShortDate, nowDate } from "@/lib/time";
+import { calculatePosTax } from "@/lib/pos-tax";
+import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
 
@@ -57,7 +59,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "One or more selected dishes are no longer available. Refresh the menu and try again." }, { status: 409 });
     }
     const availableLines = lines.filter((line) => line !== null);
-    const total = availableLines.reduce((sum, line) => sum + line.amount, 0);
+    const itemsTotal = availableLines.reduce((sum, line) => sum + line.amount, 0);
+    if (!Number.isSafeInteger(itemsTotal) || itemsTotal > 2_147_483_647) {
+      return NextResponse.json({ error: "This order total is too large. Reduce the quantities and try again." }, { status: 400 });
+    }
+    const tax = await calculatePosTax(itemsTotal);
+    const total = tax.totalAmount;
     if (!Number.isSafeInteger(total) || total > 2_147_483_647) {
       return NextResponse.json({ error: "This order total is too large. Reduce the quantities and try again." }, { status: 400 });
     }
@@ -83,6 +90,9 @@ export async function POST(request: Request) {
         scheduledFor: body.isAutoNudge ? now : null,
         note: body.note?.trim() || null,
         total,
+        taxAmount: tax.taxAmount,
+        taxRateBp: tax.taxRateBp,
+        taxInclusive: tax.taxInclusive,
         placedByLabel: `${guestName} · ${guestPhone}`,
         placedAt: now,
         updatedAt: now,
@@ -100,6 +110,7 @@ export async function POST(request: Request) {
       return createdOrder;
     });
 
+    revalidateLiveContent();
     return NextResponse.json({ order: { ...order, items: availableLines }, message: preorder ? "Pre-order sent to the front desk for confirmation." : "Order sent to the kitchen." }, { status: 201 });
   } catch (error) {
     console.error("Public menu order failed", error);

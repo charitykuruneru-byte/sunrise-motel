@@ -1,5 +1,6 @@
 "use client";
 
+import { adminFetch as fetch } from "@/lib/admin-action-client";
 import { useEffect, useState } from "react";
 import { Loader2, Plus, Save } from "lucide-react";
 

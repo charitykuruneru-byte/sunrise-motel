@@ -13,6 +13,7 @@ import { malawiShortDate, malawiYear, nowDate } from "@/lib/time";
 import { setting } from "@/lib/settings";
 import { and, eq, inArray, isNotNull, ne, sql } from "drizzle-orm";
 import { revalidateLiveContent } from "@/lib/revalidate";
+import { isMotelManagerRole, readSession } from "@/lib/staff-auth";
 
 export const dynamic = "force-dynamic";
 
@@ -93,6 +94,14 @@ function parseLegacyExtras(raw: unknown, nights: number, maxGuests: number): Ext
 export async function POST(request: Request) {
   try {
     const body = (await request.json()) as Record<string, unknown>;
+    const isWalkIn = body.source === "walk_in";
+    const manager = isWalkIn ? await readSession(request) : null;
+    if (isWalkIn && !manager) {
+      return NextResponse.json({ error: "Please sign in as a Motel Manager to record a walk-in booking." }, { status: 401 });
+    }
+    if (manager && !isMotelManagerRole(manager.role)) {
+      return NextResponse.json({ error: "Motel Manager access is required to record a walk-in booking." }, { status: 403 });
+    }
     const roomTypeId = typeof body.roomTypeId === "string" ? body.roomTypeId.trim().toLowerCase() : "standard";
     const checkIn = typeof body.checkIn === "string" ? body.checkIn : "";
     const checkOut = typeof body.checkOut === "string" ? body.checkOut : "";
@@ -225,6 +234,7 @@ export async function POST(request: Request) {
     }
 
     // Anti-overbooking: count overlapping live bookings inside a transaction with a row lock on the room type
+    const invoiceIssuedAt = nowDate();
     const result = await db.transaction(async (tx) => {
       await tx.execute(sql`SELECT id FROM room_types WHERE id = ${roomTypeId} FOR UPDATE`);
 
@@ -261,6 +271,7 @@ export async function POST(request: Request) {
           id: bookingId,
           reference,
           bookingNumber,
+          bookingSource: isWalkIn ? "walk_in" : "direct",
           roomTypeId,
           roomType,
           checkIn,
@@ -280,7 +291,7 @@ export async function POST(request: Request) {
           arrival,
           requests,
           extras: JSON.stringify(extras),
-          status: "pending",
+          status: isWalkIn ? "confirmed" : "pending",
           invoiceNumber,
         })
         .returning();
@@ -322,6 +333,7 @@ export async function POST(request: Request) {
         balanceDue: totalAmount,
         status: "proforma",
         lineItemsJson: JSON.stringify(lineItems),
+        issuedAt: invoiceIssuedAt,
         paymentInstructions: `National Bank of Malawi | Acc 1009876543 | Airtel Money +265 998 688 332 | TNM Mpamba +265 888 123 456 (Ref: ${reference})`,
       });
 
@@ -337,17 +349,29 @@ export async function POST(request: Request) {
 
     const booking = result.booking;
     const ip = clientIp(request);
-    await logBookingEvent(booking.id, booking.reference, "created", `Guest ${guestName} requested ${roomType} for ${checkIn} → ${checkOut} (${nights} nights). Pro-forma ${booking.invoiceNumber} issued.`, "guest");
+    const actor = isWalkIn ? "manager" : "guest";
+    const actorLabel = isWalkIn && manager ? `${manager.staffCode} — ${manager.name}` : `${guestName} · ${phone}`;
+    await logBookingEvent(
+      booking.id,
+      booking.reference,
+      isWalkIn ? "walk_in_created" : "created",
+      `${isWalkIn ? "Walk-in booking recorded by manager" : `Guest ${guestName} requested`} ${roomType} for ${checkIn} → ${checkOut} (${nights} nights). Pro-forma ${booking.invoiceNumber} issued.`,
+      actor,
+      manager ?? undefined,
+    );
     await logAudit({
-      action: "booking.created",
+      action: isWalkIn ? "booking.walk_in_created" : "booking.created",
       entity: "booking",
       entityId: booking.id,
       reference: booking.reference,
-      summary: `${guestName} (${phone}) requested ${roomType}, ${checkIn} → ${checkOut}, ${nights} night(s), MWK ${booking.totalAmount.toLocaleString()}.`,
-      actor: "guest",
-      actorLabel: `${guestName} · ${phone}`,
+      summary: `${isWalkIn ? "Walk-in" : "Guest"} ${guestName} (${phone}) ${isWalkIn ? "booked" : "requested"} ${roomType}, ${checkIn} → ${checkOut}, ${nights} night(s), MWK ${booking.totalAmount.toLocaleString()}.`,
+      actor,
+      actorLabel,
+      actorId: manager?.id,
+      actorEmail: manager?.email,
+      actorRole: manager?.role,
       ip,
-      metadata: { roomTypeId, adults, children, extrasTotal, totalAmount: booking.totalAmount, bookingNumber: booking.bookingNumber },
+      metadata: { roomTypeId, adults, children, extrasTotal, totalAmount: booking.totalAmount, bookingNumber: booking.bookingNumber, bookingSource: booking.bookingSource },
     });
 
     // --- Auto-email: guest pro-forma (with PDF) + manager alert ---
@@ -359,7 +383,7 @@ export async function POST(request: Request) {
         invoiceNumber: booking.invoiceNumber ?? `INV-${booking.reference}`,
         reference: booking.reference,
         status: booking.status,
-        issueDate: nowDate(),
+        issueDate: invoiceIssuedAt,
         guestName: booking.guestName,
         phone: booking.phone,
         email: booking.email,
@@ -400,7 +424,7 @@ export async function POST(request: Request) {
       if (email) {
         const outcome = await sendInvoiceEmail(
           email,
-          `Sunrise Motel — booking ${booking.reference}${booking.bookingNumber ? ` (${booking.bookingNumber})` : ""} pending approval`,
+          `Sunrise Motel — booking ${booking.reference}${booking.bookingNumber ? ` (${booking.bookingNumber})` : ""}${isWalkIn ? " confirmed" : " pending approval"}`,
           html,
           pdf,
           `Sunrise-Motel-${booking.reference}.pdf`,
@@ -422,7 +446,7 @@ export async function POST(request: Request) {
       if (notifyTargets.length > 0) {
         await sendMail({
           to: notifyTargets,
-          subject: `New booking to review — ${booking.reference}${booking.bookingNumber ? ` (${booking.bookingNumber})` : ""}`,
+          subject: `${isWalkIn ? "Walk-in booking recorded" : "New booking to review"} — ${booking.reference}${booking.bookingNumber ? ` (${booking.bookingNumber})` : ""}`,
           html: adminAlertHtml({
             guestName: booking.guestName,
             phone: booking.phone,
@@ -455,6 +479,7 @@ export async function POST(request: Request) {
       {
         booking: {
           reference: booking.reference,
+          bookingSource: booking.bookingSource,
           status: booking.status,
           guestName: booking.guestName,
           roomType: booking.roomType,

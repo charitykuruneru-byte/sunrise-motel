@@ -2,10 +2,19 @@ import { LineCapStyle, PDFDocument, PDFFont, PDFPage, StandardFonts, rgb } from 
 import { formatMalawiDate, malawiStamp } from "./time";
 
 export type InvoiceExtra = { label: string; amount?: number };
+export type InvoiceLineItem = {
+  description: string;
+  quantity: string;
+  unit: string;
+  amount: number;
+  guestCount?: number;
+  roomCount?: number;
+};
 
 export type InvoiceData = {
   invoiceNumber: string;
   reference: string;
+  referenceLabel?: string;
   status: string; // pending | awaiting_payment | confirmed | checked_in | checked_out | cancelled
   issueDate: Date;
   guestName: string;
@@ -18,7 +27,9 @@ export type InvoiceData = {
   nights: number;
   adults: number;
   children: number;
+  guestCount?: number;
   nightlyRate: number;
+  staySummary?: string;
   roomSubtotal?: number;
   discountAmount?: number;
   extras: InvoiceExtra[];
@@ -28,6 +39,9 @@ export type InvoiceData = {
   taxInclusive?: boolean | null;
   totalAmount: number;
   amountPaid: number;
+  lineItems?: InvoiceLineItem[];
+  paymentHeading?: string;
+  paymentNote?: string;
   requests?: string | null;
 };
 
@@ -51,15 +65,65 @@ export function parseExtras(raw: string | null | undefined): InvoiceExtra[] {
     return parsed
       .map((item) => {
         if (typeof item === "string") return { label: item };
-        if (item && typeof item === "object" && "label" in item) {
-          const obj = item as { label: string; amount?: number };
-          return { label: String(obj.label), amount: typeof obj.amount === "number" ? obj.amount : undefined };
+        if (item && typeof item === "object" && ("label" in item || "description" in item)) {
+          const obj = item as { label?: unknown; description?: unknown; amount?: unknown };
+          const label = typeof obj.label === "string" ? obj.label : obj.description;
+          return typeof label === "string"
+            ? { label, amount: typeof obj.amount === "number" ? obj.amount : undefined }
+            : null;
         }
         return null;
       })
       .filter((x): x is InvoiceExtra => Boolean(x));
   } catch {
     return [];
+  }
+}
+
+export function parseInvoiceLineItems(raw: string | null | undefined): InvoiceLineItem[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item): InvoiceLineItem[] => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+      const line = item as Record<string, unknown>;
+      const description = typeof line.description === "string" ? line.description : "";
+      const qty = typeof line.qty === "number" ? line.qty : typeof line.quantity === "number" ? line.quantity : 1;
+      const unitPrice = typeof line.unitPrice === "number" ? line.unitPrice : null;
+      const amount = typeof line.amount === "number" ? line.amount : null;
+      if (!description || !Number.isFinite(qty) || qty < 0 || amount === null || !Number.isFinite(amount)) return [];
+      const guestsPerRoom = typeof line.guestsPerRoom === "number" ? line.guestsPerRoom : null;
+      return [{
+        description,
+        quantity: typeof line.quantityLabel === "string" ? line.quantityLabel : String(qty),
+        unit: typeof line.unit === "string" ? line.unit : unitPrice === null ? "" : money(unitPrice),
+        amount,
+        ...(guestsPerRoom !== null && guestsPerRoom > 0 ? { guestCount: qty * guestsPerRoom } : {}),
+        ...(guestsPerRoom !== null && guestsPerRoom > 0 ? { roomCount: qty } : {}),
+      }];
+    });
+  } catch (error) {
+    console.error("Invoice line items are invalid JSON.", error);
+    return [];
+  }
+}
+
+export function quoteRequestIdFromInvoiceLines(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return null;
+    const quoteIds = parsed.map((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return null;
+      const quoteRequestId = (item as Record<string, unknown>).quoteRequestId;
+      return typeof quoteRequestId === "string" ? quoteRequestId : null;
+    });
+    const firstQuoteId = quoteIds[0];
+    return firstQuoteId && quoteIds.every((quoteId) => quoteId === firstQuoteId) ? firstQuoteId : null;
+  } catch (error) {
+    console.error("Invoice line items are invalid JSON.", error);
+    return null;
   }
 }
 
@@ -129,7 +193,7 @@ export async function buildInvoicePdf(d: InvoiceData): Promise<Uint8Array> {
 
   rightText(page, docTitle, width - M, height - 60, 15, bold, EMBER);
   rightText(page, `Invoice No: ${d.invoiceNumber}`, width - M, height - 78, 9.5, bold, INK);
-  rightText(page, `Booking Ref: ${d.reference}`, width - M, height - 91, 9, font, INK);
+  rightText(page, `${d.referenceLabel ?? "Booking Ref"}: ${d.reference}`, width - M, height - 91, 9, font, INK);
   rightText(page, `Issued: ${formatMalawiDate(d.issueDate)} (CAT)`, width - M, height - 104, 9, font, MUTED);
   rightText(page, `Status: ${d.status.replace("_", " ").toUpperCase()}`, width - M, height - 117, 9, font, MUTED);
 
@@ -146,14 +210,17 @@ export async function buildInvoicePdf(d: InvoiceData): Promise<Uint8Array> {
   text(page, d.guestName, M + 12, boxTop - 32, 11.5, bold, INK);
   text(page, `Phone: ${d.phone}`, M + 12, boxTop - 47, 9, font, INK);
   if (d.email) text(page, `Email: ${d.email}`, M + 12, boxTop - 60, 9, font, INK);
-  text(page, `Guests: ${d.adults} adult${d.adults === 1 ? "" : "s"}${d.children > 0 ? `, ${d.children} child${d.children === 1 ? "" : "ren"}` : ""}`, M + 12, boxTop - 73, 9, font, MUTED);
+  const guestDescription = d.guestCount !== undefined
+    ? `Guests: ${d.guestCount} total`
+    : `Guests: ${d.adults} adult${d.adults === 1 ? "" : "s"}${d.children > 0 ? `, ${d.children} child${d.children === 1 ? "" : "ren"}` : ""}`;
+  text(page, guestDescription, M + 12, boxTop - 73, 9, font, MUTED);
 
   const bx = M + boxW + 24;
   text(page, "STAY DETAILS", bx, boxTop - 16, 7.5, bold, MUTED);
   text(page, d.roomType + (d.assignedRoom ? ` — ${d.assignedRoom}` : ""), bx, boxTop - 32, 11.5, bold, INK);
   text(page, `Check-in: ${d.checkIn}  (from 14:00)`, bx, boxTop - 47, 9, font, INK);
   text(page, `Check-out: ${d.checkOut}  (by 10:00)`, bx, boxTop - 60, 9, font, INK);
-  text(page, `${d.nights} night${d.nights === 1 ? "" : "s"} · ${money(d.nightlyRate)} per night`, bx, boxTop - 73, 9, font, MUTED);
+  text(page, d.staySummary ?? `${d.nights} night${d.nights === 1 ? "" : "s"} · ${money(d.nightlyRate)} per night`, bx, boxTop - 73, 9, font, MUTED);
 
   // Table
   let y = boxTop - boxH - 28;
@@ -165,17 +232,21 @@ export async function buildInvoicePdf(d: InvoiceData): Promise<Uint8Array> {
   y -= 26;
 
   const roomSubtotal = d.roomSubtotal ?? d.nightlyRate * d.nights;
-  const rows: { desc: string; qty: string; unit: string; amount: number | null }[] = [
-    { desc: `${d.roomType} accommodation`, qty: `${d.nights} night${d.nights === 1 ? "" : "s"}`, unit: "Stay total", amount: roomSubtotal },
-  ];
-  if ((d.discountAmount ?? 0) > 0) {
-    rows.push({ desc: "Stay discount", qty: "1", unit: "Discount", amount: -(d.discountAmount ?? 0) });
-  }
-  const extrasWithAmounts = d.extras.filter((e) => typeof e.amount === "number");
-  if (d.extras.length > 0 && extrasWithAmounts.length === d.extras.length) {
-    for (const e of d.extras) rows.push({ desc: e.label, qty: "1", unit: money(e.amount ?? 0), amount: e.amount ?? 0 });
-  } else if (d.extrasTotal > 0) {
-    rows.push({ desc: `Stay extras${d.extras.length ? `: ${d.extras.map((e) => e.label).join(", ")}` : ""}`, qty: "1", unit: money(d.extrasTotal), amount: d.extrasTotal });
+  const rows: { desc: string; qty: string; unit: string; amount: number | null }[] = d.lineItems?.length
+    ? d.lineItems.map((item) => ({ desc: item.description, qty: item.quantity, unit: item.unit, amount: item.amount }))
+    : [
+      { desc: `${d.roomType} accommodation`, qty: `${d.nights} night${d.nights === 1 ? "" : "s"}`, unit: "Stay total", amount: roomSubtotal },
+    ];
+  if (!d.lineItems?.length) {
+    if ((d.discountAmount ?? 0) > 0) {
+      rows.push({ desc: "Stay discount", qty: "1", unit: "Discount", amount: -(d.discountAmount ?? 0) });
+    }
+    const extrasWithAmounts = d.extras.filter((e) => typeof e.amount === "number");
+    if (d.extras.length > 0 && extrasWithAmounts.length === d.extras.length) {
+      for (const e of d.extras) rows.push({ desc: e.label, qty: "1", unit: money(e.amount ?? 0), amount: e.amount ?? 0 });
+    } else if (d.extrasTotal > 0) {
+      rows.push({ desc: `Stay extras${d.extras.length ? `: ${d.extras.map((e) => e.label).join(", ")}` : ""}`, qty: "1", unit: money(d.extrasTotal), amount: d.extrasTotal });
+    }
   }
 
   for (const row of rows) {
@@ -214,10 +285,10 @@ export async function buildInvoicePdf(d: InvoiceData): Promise<Uint8Array> {
 
   // Payment channels
   page.drawRectangle({ x: M, y: y - 74, width: width - M * 2, height: 84, color: SAND, borderColor: rgb(0.72, 0.53, 0.33), borderWidth: 0.8 });
-  text(page, "HOW TO PAY (LILONGWE)", M + 12, y - 6, 8, bold, EMBER);
+  text(page, d.paymentHeading ?? "HOW TO PAY (LILONGWE)", M + 12, y - 6, 8, bold, EMBER);
   text(page, "Bank transfer: National Bank of Malawi — Sunrise Motel — Acc 1009876543 — Ref: " + d.reference, M + 12, y - 22, 9, font, INK);
   text(page, "Airtel Money: +265 998 688 332   ·   TNM Mpamba: +265 888 123 456   ·   Cash or card at the front desk", M + 12, y - 36, 9, font, INK);
-  text(page, "Send proof of payment on WhatsApp (+265 998 688 332) quoting your booking reference. Rooms are held until the payment deadline shown by the front desk.", M + 12, y - 52, 8.5, font, MUTED, { maxWidth: width - M * 2 - 24, lineHeight: 11 });
+  text(page, d.paymentNote ?? "Send proof of payment on WhatsApp (+265 998 688 332) quoting your booking reference. Rooms are held until the payment deadline shown by the front desk.", M + 12, y - 52, 8.5, font, MUTED, { maxWidth: width - M * 2 - 24, lineHeight: 11 });
   y -= 98;
 
   if (d.requests) {

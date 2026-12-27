@@ -127,6 +127,27 @@
       "when": 1790950000000,
       "tag": "0017_meal_alerts_and_live_menu",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1798302041344,
+      "tag": "0018_walk_in_booking_source",
+      "breakpoints": true
+    },
+    {
+      "idx": 19,
+      "version": "7",
+      "when": 1798304785220,
+      "tag": "0019_invoice_issue_date_and_quotes",
+      "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798368694962,
+      "tag": "0020_shiny_enchantress",
+      "breakpoints": true
     }
   ]
 }

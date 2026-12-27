@@ -17,6 +17,7 @@ import { NextResponse } from "next/server";
 import { clientIp, logAudit } from "@/lib/audit";
 import { GUEST_COOKIE, listDeviceSessions, readGuestSession, revokeAllSessions, revokeSession } from "@/lib/guest-auth";
 import { ROOM_COOKIE, readRoomSession } from "@/lib/room-session";
+import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
 
@@ -74,6 +75,7 @@ export async function DELETE(request: Request) {
   } else {
     await revokeSession(session.sessionId, "signed out from Settings → Devices");
   }
+  revalidateLiveContent();
 
   await logAudit({
     action: all ? "guest.signed_out_everywhere" : "guest.device_signed_out",
