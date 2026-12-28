@@ -25,7 +25,7 @@ import { SunriseLogo } from "@/components/sunrise-logo";
 import { AUDIT_FAMILIES } from "@/lib/audit-families";
 import { DESK_TABS, type DeskTab } from "@/lib/desk-navigation";
 
-export type AdminSection = "overview" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "rooms" | "reports" | "website";
+export type AdminSection = "overview" | "sales" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "rooms" | "reports" | "website";
 
 type Counts = Partial<Record<"bookings" | "invoices" | "gallery" | "posts" | "menu" | "rooms" | "users", number>>;
 type SubNavigationItem = { id: string; label: string; deskTab?: DeskTab; adminOnly?: boolean };
@@ -36,6 +36,7 @@ type NavigationGroup = "operations" | "property" | "management";
 
 const sections: SectionItem[] = [
   { value: "overview", label: "Overview", icon: LayoutDashboard, group: "operations" },
+  { value: "sales", label: "Sales & shifts", icon: CreditCard, group: "operations", managerOnly: true },
   { value: "bookings", label: "Bookings", icon: Calendar, group: "operations", countKey: "bookings" },
   { value: "operations", label: "Operations", icon: LayoutDashboard, group: "operations" },
   { value: "invoices", label: "Invoices", icon: FileText, group: "operations", countKey: "invoices" },
@@ -131,6 +132,23 @@ const management: ManagementItem[] = [
 ];
 
 const sectionSubNavigation: Partial<Record<AdminSection, SubNavigationGroup[]>> = {
+  sales: [
+    {
+      label: "Hospitality sales",
+      items: [
+        { id: "overview", label: "Daily overview" },
+        { id: "shift", label: "Shift register" },
+        { id: "expenses", label: "Expenses & approvals" },
+        { id: "unpaid", label: "Unpaid accounts" },
+        { id: "family", label: "Family accounts" },
+      ],
+    },
+    { label: "Reconciliation", items: [
+      { id: "closeout", label: "Shift closeout" },
+      { id: "report", label: "Balancing report" },
+      { id: "archive", label: "Report archive" },
+    ] },
+  ],
   operations: [
     { label: "Daily overview", items: [{ id: "desk:today", label: "Today", deskTab: "today" }] },
     {

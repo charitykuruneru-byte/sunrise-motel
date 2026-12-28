@@ -204,9 +204,9 @@ export default function SiteNav({
 
             <div className="nav-staff-section" role="group" aria-label="Staff access">
               <p className="nav-drawer-section-label">Staff</p>
-              <Link href="/admin" className={`nav-utility-link admin-nav-link ${isUtilityActive("/admin") ? "is-active" : ""}`} aria-current={isUtilityActive("/admin") ? "page" : undefined} onClick={closeMenu}>
+              <a href="/admin" className={`nav-utility-link admin-nav-link ${isUtilityActive("/admin") ? "is-active" : ""}`} aria-current={isUtilityActive("/admin") ? "page" : undefined} onClick={closeMenu}>
                 <ShieldCheck size={15} /> Manager portal
-              </Link>
+              </a>
             </div>
 
           </nav>
@@ -216,9 +216,9 @@ export default function SiteNav({
             <Link href={bookingHref} className="btn-check-availability" onClick={closeMenu}>
               <CalendarCheck size={15} /> Check availability
             </Link>
-            <Link href="/admin" className={`header-manager-link ${isUtilityActive("/admin") ? "is-active" : ""}`} aria-current={isUtilityActive("/admin") ? "page" : undefined} onClick={closeMenu}>
+            <a href="/admin" className={`header-manager-link ${isUtilityActive("/admin") ? "is-active" : ""}`} aria-current={isUtilityActive("/admin") ? "page" : undefined} onClick={closeMenu}>
               <ShieldCheck size={15} /> Manager portal
-            </Link>
+            </a>
             <button
               className="menu-toggle-btn"
               type="button"

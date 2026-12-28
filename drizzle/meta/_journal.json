@@ -155,6 +155,34 @@
       "when": 1798388157638,
       "tag": "0021_staff_password_reset",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798484202667,
+      "tag": "0022_fine_hedge_knight",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798484441099,
+      "tag": "0023_futuristic_vapor",
+      "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1798485989565,
+      "tag": "0024_left_donald_blake",
+      "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1798493569704,
+      "tag": "0025_hospitality_shift_summary",
+      "breakpoints": true
     }
   ]
 }

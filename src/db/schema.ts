@@ -676,6 +676,167 @@ export const expensesTable = pgTable("expenses", {
   check("expenses_vat_invoice_required", sql`${table.vatAmount} = 0 or ${table.vatInvoiceNumber} is not null`),
 ]);
 
+// Hospitality sales stay separate from room invoices and bookings. Each shift is
+// a dated closeout; payments can be attached to an older credit sale while still
+// being counted in the shift that actually received the money.
+export const hospitalityFamilyMembersTable = pgTable("hospitality_family_members", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  name: varchar("name", { length: 160 }).notNull(),
+  phone: varchar("phone", { length: 40 }),
+  note: text("note"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdById: varchar("created_by_id", { length: 36 }),
+  createdByLabel: varchar("created_by_label", { length: 160 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("hospitality_family_members_active_name_idx").on(table.isActive, table.name),
+]);
+
+export const hospitalityShiftsTable = pgTable("hospitality_shifts", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  businessDate: varchar("business_date", { length: 10 }).notNull(), // YYYY-MM-DD in Africa/Blantyre
+  shiftCode: varchar("shift_code", { length: 12 }).notNull(), // morning | evening
+  status: varchar("status", { length: 12 }).notNull().default("open"), // open | closed
+  openedAt: timestamp("opened_at", { withTimezone: true }).defaultNow().notNull(),
+  openedById: varchar("opened_by_id", { length: 36 }),
+  openedByLabel: varchar("opened_by_label", { length: 160 }).notNull(),
+  closedAt: timestamp("closed_at", { withTimezone: true }),
+  closedById: varchar("closed_by_id", { length: 36 }),
+  closedByLabel: varchar("closed_by_label", { length: 160 }),
+  openingCash: integer("opening_cash").notNull().default(0),
+  countedCash: integer("counted_cash"),
+  mraReceiptTotal: integer("mra_receipt_total"),
+  cashBookReceiptTotal: integer("cash_book_receipt_total"),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("hospitality_shifts_date_code_unique").on(table.businessDate, table.shiftCode),
+  index("hospitality_shifts_date_status_idx").on(table.businessDate, table.status),
+  check("hospitality_shifts_code_valid", sql`${table.shiftCode} in ('morning', 'evening')`),
+  check("hospitality_shifts_status_valid", sql`${table.status} in ('open', 'closed')`),
+  check("hospitality_shifts_opening_cash_nonnegative", sql`${table.openingCash} >= 0`),
+  check("hospitality_shifts_close_amounts_nonnegative", sql`(${table.countedCash} is null or ${table.countedCash} >= 0) and (${table.mraReceiptTotal} is null or ${table.mraReceiptTotal} >= 0) and (${table.cashBookReceiptTotal} is null or ${table.cashBookReceiptTotal} >= 0)`),
+]);
+
+export const hospitalitySalesTable = pgTable("hospitality_sales", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  reference: varchar("reference", { length: 32 }).notNull(),
+  shiftId: varchar("shift_id", { length: 36 }).notNull().references(() => hospitalityShiftsTable.id),
+  kind: varchar("kind", { length: 12 }).notNull().default("paid"), // paid | credit | family
+  customerName: varchar("customer_name", { length: 160 }),
+  customerPhone: varchar("customer_phone", { length: 40 }),
+  familyMemberId: varchar("family_member_id", { length: 36 }).references(() => hospitalityFamilyMembersTable.id),
+  createdById: varchar("created_by_id", { length: 36 }),
+  createdByLabel: varchar("created_by_label", { length: 160 }).notNull(),
+  note: text("note"),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("hospitality_sales_reference_unique").on(table.reference),
+  index("hospitality_sales_shift_created_idx").on(table.shiftId, table.createdAt),
+  index("hospitality_sales_kind_created_idx").on(table.kind, table.createdAt),
+  check("hospitality_sales_kind_valid", sql`${table.kind} in ('paid', 'credit', 'family')`),
+  check("hospitality_sales_family_member_required", sql`${table.kind} <> 'family' or ${table.familyMemberId} is not null`),
+]);
+
+export const hospitalitySaleItemsTable = pgTable("hospitality_sale_items", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  saleId: varchar("sale_id", { length: 36 }).notNull().references(() => hospitalitySalesTable.id, { onDelete: "cascade" }),
+  department: varchar("department", { length: 8 }).notNull(), // food | bar
+  itemName: varchar("item_name", { length: 160 }).notNull(),
+  quantity: integer("quantity").notNull().default(1),
+  unitPrice: integer("unit_price").notNull(),
+  amount: integer("amount").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("hospitality_sale_items_sale_idx").on(table.saleId),
+  check("hospitality_sale_items_department_valid", sql`${table.department} in ('food', 'bar')`),
+  check("hospitality_sale_items_amount_valid", sql`${table.quantity} > 0 and ${table.unitPrice} >= 0 and ${table.amount} = ${table.quantity} * ${table.unitPrice}`),
+]);
+
+export const hospitalityPaymentsTable = pgTable("hospitality_payments", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  shiftId: varchar("shift_id", { length: 36 }).notNull().references(() => hospitalityShiftsTable.id),
+  saleId: varchar("sale_id", { length: 36 }).notNull().references(() => hospitalitySalesTable.id),
+  department: varchar("department", { length: 8 }).notNull().default("food"), // food | bar
+  method: varchar("method", { length: 32 }).notNull(), // cash | airtel_money | tnm_mpamba | national_bank_pos | fcb_transfer | bank_transfer | card | other
+  methodLabel: varchar("method_label", { length: 80 }),
+  amount: integer("amount").notNull(),
+  reference: varchar("reference", { length: 96 }),
+  collectedById: varchar("collected_by_id", { length: 36 }),
+  collectedByLabel: varchar("collected_by_label", { length: 160 }).notNull(),
+  receivedAt: timestamp("received_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("hospitality_payments_shift_method_idx").on(table.shiftId, table.method),
+  index("hospitality_payments_sale_idx").on(table.saleId),
+  check("hospitality_payments_department_valid", sql`${table.department} in ('food', 'bar')`),
+  check("hospitality_payments_amount_positive", sql`${table.amount} > 0`),
+]);
+
+export const hospitalityExpensesTable = pgTable("hospitality_expenses", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  shiftId: varchar("shift_id", { length: 36 }).notNull().references(() => hospitalityShiftsTable.id),
+  description: text("description").notNull(),
+  amount: integer("amount").notNull(),
+  department: varchar("department", { length: 8 }).notNull().default("general"), // food | bar | general
+  method: varchar("method", { length: 32 }).notNull().default("cash"),
+  paidTo: varchar("paid_to", { length: 160 }),
+  spentByLabel: varchar("spent_by_label", { length: 160 }),
+  status: varchar("status", { length: 12 }).notNull().default("pending"), // pending | approved | rejected | emergency
+  requestedById: varchar("requested_by_id", { length: 36 }),
+  requestedByLabel: varchar("requested_by_label", { length: 160 }).notNull(),
+  approvedById: varchar("approved_by_id", { length: 36 }),
+  approvedByLabel: varchar("approved_by_label", { length: 160 }),
+  emergencyReason: text("emergency_reason"),
+  reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("hospitality_expenses_shift_status_idx").on(table.shiftId, table.status),
+  check("hospitality_expenses_amount_positive", sql`${table.amount} > 0`),
+  check("hospitality_expenses_department_valid", sql`${table.department} in ('food', 'bar', 'general')`),
+  check("hospitality_expenses_status_valid", sql`${table.status} in ('pending', 'approved', 'rejected', 'emergency')`),
+  check("hospitality_expenses_emergency_reason_required", sql`${table.status} <> 'emergency' or ${table.emergencyReason} is not null`),
+]);
+
+export const hospitalityShiftDeclarationsTable = pgTable("hospitality_shift_declarations", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  shiftId: varchar("shift_id", { length: 36 }).notNull().references(() => hospitalityShiftsTable.id, { onDelete: "cascade" }),
+  method: varchar("method", { length: 32 }).notNull(),
+  declaredAmount: integer("declared_amount").notNull(),
+  note: text("note"),
+  declaredById: varchar("declared_by_id", { length: 36 }),
+  declaredByLabel: varchar("declared_by_label", { length: 160 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("hospitality_shift_declarations_shift_method_unique").on(table.shiftId, table.method),
+  check("hospitality_shift_declarations_amount_nonnegative", sql`${table.declaredAmount} >= 0`),
+]);
+
+export type HospitalityCashlessEntry = {
+  department: "food" | "bar";
+  method: string;
+  methodLabel: string | null;
+  amount: number;
+};
+
+export const hospitalityShiftSummariesTable = pgTable("hospitality_shift_summaries", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  shiftId: varchar("shift_id", { length: 36 }).notNull().unique().references(() => hospitalityShiftsTable.id, { onDelete: "cascade" }),
+  foodSales: integer("food_sales").notNull(),
+  barSales: integer("bar_sales").notNull(),
+  foodCash: integer("food_cash").notNull(),
+  barCash: integer("bar_cash").notNull(),
+  cashSalesReceiptTotal: integer("cash_sales_receipt_total").notNull(),
+  cashlessEntries: jsonb("cashless_entries").$type<HospitalityCashlessEntry[]>().notNull().default([]),
+  updatedById: varchar("updated_by_id", { length: 36 }),
+  updatedByLabel: varchar("updated_by_label", { length: 160 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  check("hospitality_shift_summaries_amounts_nonnegative", sql`${table.foodSales} >= 0 and ${table.barSales} >= 0 and ${table.foodCash} >= 0 and ${table.barCash} >= 0 and ${table.cashSalesReceiptTotal} >= 0`),
+  index("hospitality_shift_summaries_updated_idx").on(table.updatedAt),
+]);
+
 export const mraTaxPeriodsTable = pgTable("mra_tax_periods", {
   id: varchar("id", { length: 36 }).primaryKey(),
   periodFrom: varchar("period_from", { length: 10 }).notNull(),

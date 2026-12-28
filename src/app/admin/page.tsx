@@ -38,6 +38,7 @@ import ImageUploader from "@/components/ImageUploader";
 import SafeImage from "@/components/safe-image";
 import { SunriseLogo } from "@/components/sunrise-logo";
 import MealAlertSettings from "@/components/admin/meal-alert-settings";
+import { HospitalitySalesConsole } from "@/components/admin/hospitality-sales-console";
 import DeskConsole from "@/components/desk/desk-console";
 import { AdminReports, type AdminReportType } from "@/components/admin/admin-reports";
 import { QuoteManagement, type QuoteInvoiceFilter, type QuoteStatusFilter } from "@/components/admin/quote-management";
@@ -126,6 +127,7 @@ type AuditEntry = { id: string; action: string; entity: string; entityId: string
 
 const STATUSES = ["pending", "awaiting_payment", "confirmed", "checked_in", "checked_out", "cancelled"];
 const DEFAULT_SUBSECTION: Partial<Record<AdminSection, string>> = {
+  sales: "overview",
   bookings: "all",
   invoices: "all",
   quotes: "all",
@@ -178,7 +180,7 @@ const EVENT_LABEL: Record<string, string> = {
 
 export default function AdminPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<"overview" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "audit" | "staff" | "rooms" | "reports" | "website">("overview");
+  const [tab, setTab] = useState<"overview" | "sales" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "audit" | "staff" | "rooms" | "reports" | "website">("overview");
   const [operationsTab, setOperationsTab] = useState<DeskTab>("today");
   const [activeSubsection, setActiveSubsection] = useState("");
   const [quoteStatusFilter, setQuoteStatusFilter] = useState<QuoteStatusFilter>("all");
@@ -331,7 +333,7 @@ export default function AdminPage() {
       const requestedSection = params.get("section");
       const requestedOperationsTab = params.get("tab");
       const requestedSubsection = params.get("sub");
-      const validSections: AdminSection[] = ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports", "website"];
+      const validSections: AdminSection[] = ["overview", "sales", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports", "website"];
       if (requestedSection && validSections.includes(requestedSection as AdminSection)) {
         setTab(requestedSection as AdminSection);
         if (requestedSection === "operations") {
@@ -1377,7 +1379,7 @@ export default function AdminPage() {
   };
   const activeNavigationSection: AdminSection = tab === "operations"
     ? DESK_TAB_SECTION[operationsTab]
-    : ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports", "website"].includes(tab as AdminSection)
+    : ["overview", "sales", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports", "website"].includes(tab as AdminSection)
       ? (tab as AdminSection)
       : "overview";
 
@@ -1467,6 +1469,14 @@ export default function AdminPage() {
           embedded
           activeTab={operationsTab}
           onTabChange={selectOperationsTab}
+        />
+      )}
+      {tab === "sales" && authed && isManager && (
+        <HospitalitySalesConsole
+          view={activeSubsection || "overview"}
+          canManage={isManager}
+          canWrite={isManager || sessionUser?.role === "staff"}
+          canEmailReports={sessionUser?.role === "admin" || sessionUser?.role === "super_admin"}
         />
       )}
       {tab === "overview" && (
@@ -2599,7 +2609,7 @@ export default function AdminPage() {
       )}
 
       {/* ---------------- REPORTS ---------------- */}
-          {tab === "reports" && isMotelManager && <AdminReports report={reportType} onReportChange={(report) => selectAdminSubsection("reports", report)} />}
+          {tab === "reports" && isMotelManager && <AdminReports report={reportType} canEmailReports={isAdmin} onReportChange={(report) => selectAdminSubsection("reports", report)} />}
           <footer className="admin-foot"><ShieldCheck size={13} /> Manager-only portal · guests never see a login · <Users size={13} /> {bookingsList.length} guest records</footer>
         </main>
       </div>

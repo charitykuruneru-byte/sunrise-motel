@@ -1,10 +1,16 @@
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte } from "drizzle-orm";
 import { NextResponse } from "next/server";
 import { db } from "@/db";
 import {
   auditLogTable,
   bookings,
   expensesTable,
+  hospitalityExpensesTable,
+  hospitalityPaymentsTable,
+  hospitalitySaleItemsTable,
+  hospitalitySalesTable,
+  hospitalityShiftsTable,
+  hospitalityShiftSummariesTable,
   invoicesTable,
   mraTaxPeriodsTable,
   mraTaxRemittancesTable,
@@ -159,6 +165,40 @@ export async function GET(request: Request) {
       report === "mra-vat" ? Promise.resolve([] as (typeof auditLogTable.$inferSelect)[]) : db.select().from(auditLogTable),
       report === "mra-vat" ? Promise.resolve([] as (typeof nightAuditTable.$inferSelect)[]) : db.select().from(nightAuditTable),
     ]);
+    const includeHospitality = report === "overview" || report === "expenses";
+    const shiftFilters = [
+      from ? gte(hospitalityShiftsTable.businessDate, from) : undefined,
+      to ? lte(hospitalityShiftsTable.businessDate, to) : undefined,
+    ].filter(Boolean);
+    const hospitalityShiftRecords = !includeHospitality
+      ? []
+      : shiftFilters.length
+        ? await db.select().from(hospitalityShiftsTable).where(and(...shiftFilters))
+        : await db.select().from(hospitalityShiftsTable);
+    const hospitalityShiftIds = hospitalityShiftRecords.map((shift) => shift.id);
+    const hospitalitySalesRecords = includeHospitality && hospitalityShiftIds.length
+      ? await db.select().from(hospitalitySalesTable).where(inArray(hospitalitySalesTable.shiftId, hospitalityShiftIds))
+      : [];
+    const hospitalitySaleIds = hospitalitySalesRecords.map((sale) => sale.id);
+    const [hospitalityItemRecords, hospitalityPaymentRecords, hospitalityExpenseRecords, hospitalitySummaryRecords] = await Promise.all([
+      hospitalitySaleIds.length
+        ? db.select().from(hospitalitySaleItemsTable).where(inArray(hospitalitySaleItemsTable.saleId, hospitalitySaleIds))
+        : Promise.resolve([]),
+      hospitalityShiftIds.length
+        ? db.select().from(hospitalityPaymentsTable).where(inArray(hospitalityPaymentsTable.shiftId, hospitalityShiftIds))
+        : Promise.resolve([]),
+      hospitalityShiftIds.length
+        ? db.select().from(hospitalityExpensesTable).where(inArray(hospitalityExpensesTable.shiftId, hospitalityShiftIds))
+        : Promise.resolve([]),
+      hospitalityShiftIds.length
+        ? db.select().from(hospitalityShiftSummariesTable).where(inArray(hospitalityShiftSummariesTable.shiftId, hospitalityShiftIds))
+        : Promise.resolve([]),
+    ]);
+    const hospitalityPaymentSaleIds = [...new Set(hospitalityPaymentRecords.map((payment) => payment.saleId))];
+    const hospitalityPaymentSaleRecords = hospitalityPaymentSaleIds.length
+      ? await db.select({ id: hospitalitySalesTable.id, shiftId: hospitalitySalesTable.shiftId, kind: hospitalitySalesTable.kind })
+        .from(hospitalitySalesTable).where(inArray(hospitalitySalesTable.id, hospitalityPaymentSaleIds))
+      : [];
     const selectedStaff = staff.find((member) => member.id === userId);
     const bookingById = new Map(bookingRecords.map((booking) => [booking.id, booking]));
     const staffMatches = (value: string | null | undefined) => {
@@ -203,6 +243,7 @@ export async function GET(request: Request) {
       inRange(malawiDatePart(entry.createdAt), from, to) &&
       (!selectedStaff || entry.actorId === selectedStaff.id),
     );
+    const hospitalityShiftById = new Map(hospitalityShiftRecords.map((shift) => [shift.id, shift]));
 
     let columns: ReportColumn[] = [];
     let rows: ReportRow[] = [];
@@ -229,6 +270,36 @@ export async function GET(request: Request) {
       const receiptTotal = verifiedPayments.reduce((sum, payment) => sum + payment.amount, 0);
       const expenseTotal = matchingExpenses.reduce((sum, expense) => sum + expense.amount, 0);
       const invoiceTax = billedInvoices.reduce((sum, invoice) => sum + invoice.taxAmount, 0);
+      const matchingHospitalityShifts = hospitalityShiftRecords;
+      const matchingHospitalityShiftIds = new Set(matchingHospitalityShifts.map((shift) => shift.id));
+      const matchingHospitalitySales = hospitalitySalesRecords.filter((sale) =>
+        matchingHospitalityShiftIds.has(sale.shiftId) && staffMatches(sale.createdByLabel),
+      );
+      const matchingHospitalitySaleIds = new Set(matchingHospitalitySales.map((sale) => sale.id));
+      const matchingHospitalitySaleById = new Map(matchingHospitalitySales.map((sale) => [sale.id, sale]));
+      const matchingHospitalityItems = hospitalityItemRecords.filter((item) => matchingHospitalitySaleIds.has(item.saleId));
+      const hospitalityItemsBySale = new Map<string, typeof matchingHospitalityItems>();
+      for (const item of matchingHospitalityItems) {
+        hospitalityItemsBySale.set(item.saleId, [...(hospitalityItemsBySale.get(item.saleId) ?? []), item]);
+      }
+      const hospitalitySaleTotal = (saleId: string) =>
+        (hospitalityItemsBySale.get(saleId) ?? []).reduce((sum, item) => sum + item.amount, 0);
+      const matchingHospitalityPayments = hospitalityPaymentRecords.filter((payment) =>
+        matchingHospitalityShiftIds.has(payment.shiftId) && staffMatches(payment.collectedByLabel),
+      );
+      const hospitalitySummaryByShift = new Map(hospitalitySummaryRecords
+        .filter((summary) => {
+          const shift = hospitalityShiftById.get(summary.shiftId);
+          return matchingHospitalityShiftIds.has(summary.shiftId) &&
+            (!selectedStaff || staffMatches(summary.updatedByLabel) || staffMatches(shift?.closedByLabel ?? shift?.openedByLabel));
+        })
+        .map((summary) => [summary.shiftId, summary]));
+      const hospitalityPaymentSaleById = new Map(hospitalityPaymentSaleRecords.map((sale) => [sale.id, sale]));
+      const matchingHospitalityExpenses = hospitalityExpenseRecords.filter((expense) =>
+        matchingHospitalityShiftIds.has(expense.shiftId) &&
+        (expense.status === "approved" || expense.status === "emergency") &&
+        (!selectedStaff || staffMatches(expense.spentByLabel) || staffMatches(expense.requestedByLabel)),
+      );
       const daily = new Map<string, {
         date: string;
         bookings: number;
@@ -236,12 +307,25 @@ export async function GET(request: Request) {
         billed: number;
         receipts: number;
         expenses: number;
+        foodSales: number;
+        barSales: number;
+        familyCharges: number;
+        creditSales: number;
+        hospitalityReceipts: number;
+        hospitalityExpenses: number;
+        mraReceipts: number;
+        cashBookReceipts: number;
         activity: number;
       }>();
       const day = (date: string) => {
         const existing = daily.get(date);
         if (existing) return existing;
-        const created = { date, bookings: 0, invoices: 0, billed: 0, receipts: 0, expenses: 0, activity: 0 };
+        const created = {
+          date, bookings: 0, invoices: 0, billed: 0, receipts: 0, expenses: 0,
+          foodSales: 0, barSales: 0, familyCharges: 0, creditSales: 0,
+          hospitalityReceipts: 0, hospitalityExpenses: 0, mraReceipts: 0,
+          cashBookReceipts: 0, activity: 0,
+        };
         daily.set(date, created);
         return created;
       };
@@ -253,6 +337,50 @@ export async function GET(request: Request) {
       }
       for (const payment of verifiedPayments) day(malawiDatePart(paymentDate(payment))).receipts += payment.amount;
       for (const expense of matchingExpenses) day(expense.spentOn).expenses += expense.amount;
+      for (const shift of matchingHospitalityShifts) {
+        if (selectedStaff && !staffMatches(shift.closedByLabel ?? shift.openedByLabel)) continue;
+        const dailyEntry = day(shift.businessDate);
+        dailyEntry.mraReceipts += shift.mraReceiptTotal ?? 0;
+        dailyEntry.cashBookReceipts += shift.cashBookReceiptTotal ?? 0;
+      }
+      for (const sale of matchingHospitalitySales) {
+        const saleDate = hospitalityShiftById.get(sale.shiftId)?.businessDate;
+        if (!saleDate) continue;
+        const dailyEntry = day(saleDate);
+        if (sale.kind === "credit") dailyEntry.creditSales += hospitalitySaleTotal(sale.id);
+        if (sale.kind === "family") dailyEntry.familyCharges += hospitalitySaleTotal(sale.id);
+      }
+      for (const item of matchingHospitalityItems) {
+        const sale = matchingHospitalitySaleById.get(item.saleId);
+        const saleDate = sale ? hospitalityShiftById.get(sale.shiftId)?.businessDate : undefined;
+        if (!saleDate || hospitalitySummaryByShift.has(sale!.shiftId)) continue;
+        const dailyEntry = day(saleDate);
+        if (item.department === "food") dailyEntry.foodSales += item.amount;
+        if (item.department === "bar") dailyEntry.barSales += item.amount;
+      }
+      for (const [shiftId, summary] of hospitalitySummaryByShift) {
+        const shift = hospitalityShiftById.get(shiftId);
+        if (!shift || (selectedStaff && !staffMatches(summary.updatedByLabel) && !staffMatches(shift.closedByLabel ?? shift.openedByLabel))) continue;
+        const dailyEntry = day(shift.businessDate);
+        dailyEntry.foodSales += summary.foodSales;
+        dailyEntry.barSales += summary.barSales;
+        dailyEntry.hospitalityReceipts += summary.foodCash + summary.barCash
+          + summary.cashlessEntries.reduce((sum, entry) => sum + entry.amount, 0);
+      }
+      for (const payment of matchingHospitalityPayments) {
+        const saleDate = hospitalityShiftById.get(payment.shiftId)?.businessDate;
+        const sale = hospitalityPaymentSaleById.get(payment.saleId);
+        const isOldBill = sale?.kind === "credit" && sale.shiftId !== payment.shiftId;
+        if (saleDate && (!hospitalitySummaryByShift.has(payment.shiftId) || isOldBill)) {
+          day(saleDate).hospitalityReceipts += payment.amount;
+        }
+      }
+      for (const expense of matchingHospitalityExpenses) {
+        const shiftDate = hospitalityShiftById.get(expense.shiftId)?.businessDate;
+        if (shiftDate && (expense.status === "approved" || expense.status === "emergency")) {
+          day(shiftDate).hospitalityExpenses += expense.amount;
+        }
+      }
       for (const entry of matchingActivity) day(malawiDatePart(entry.createdAt)).activity += 1;
 
       rows = [...daily.values()]
@@ -263,18 +391,34 @@ export async function GET(request: Request) {
           invoices: entry.invoices,
           billed: money(entry.billed),
           receipts: money(entry.receipts),
+          foodSales: money(entry.foodSales),
+          barSales: money(entry.barSales),
+          familyCharges: money(entry.familyCharges),
+          creditSales: money(entry.creditSales),
+          hospitalityReceipts: money(entry.hospitalityReceipts),
           expenses: money(entry.expenses),
-          cashMovement: money(entry.receipts - entry.expenses),
+          hospitalityExpenses: money(entry.hospitalityExpenses),
+          combinedMovement: money(entry.receipts + entry.hospitalityReceipts - entry.expenses - entry.hospitalityExpenses),
+          mraReceipts: money(entry.mraReceipts),
+          cashBookReceipts: money(entry.cashBookReceipts),
           activity: entry.activity,
         }));
       columns = [
         { key: "date", label: "Date (CAT)" },
         { key: "bookings", label: "New bookings" },
         { key: "invoices", label: "Issued invoices" },
-        { key: "billed", label: "Billed sales" },
-        { key: "receipts", label: "Verified receipts" },
-        { key: "expenses", label: "Expenses" },
-        { key: "cashMovement", label: "Cash movement" },
+        { key: "billed", label: "Room / corporate billed" },
+        { key: "receipts", label: "Room receipts" },
+        { key: "foodSales", label: "Food sales" },
+        { key: "barSales", label: "Bar sales" },
+        { key: "familyCharges", label: "Family use" },
+        { key: "creditSales", label: "Customer credit billed" },
+        { key: "hospitalityReceipts", label: "Food / bar receipts" },
+        { key: "expenses", label: "Other expenses" },
+        { key: "hospitalityExpenses", label: "Approved shift expenses" },
+        { key: "combinedMovement", label: "Combined recorded movement" },
+        { key: "mraReceipts", label: "MRA receipt total" },
+        { key: "cashBookReceipts", label: "Cashbook receipt total" },
         { key: "activity", label: "User activity" },
       ];
       breakdown = activityBreakdown(matchingActivity);
@@ -283,12 +427,22 @@ export async function GET(request: Request) {
         { label: "Verified receipts in period", value: money(receiptTotal) },
         { label: "Recorded expenses in period", value: money(expenseTotal) },
         { label: "Cash movement (not profit)", value: money(receiptTotal - expenseTotal) },
+        { label: "Food sales entered", value: money([...hospitalitySummaryByShift.values()].reduce((sum, summary) => sum + summary.foodSales, 0) + matchingHospitalityItems.filter((item) => item.department === "food" && !hospitalitySummaryByShift.has(matchingHospitalitySaleById.get(item.saleId)?.shiftId ?? "")).reduce((sum, item) => sum + item.amount, 0)) },
+        { label: "Bar sales entered", value: money([...hospitalitySummaryByShift.values()].reduce((sum, summary) => sum + summary.barSales, 0) + matchingHospitalityItems.filter((item) => item.department === "bar" && !hospitalitySummaryByShift.has(matchingHospitalitySaleById.get(item.saleId)?.shiftId ?? "")).reduce((sum, item) => sum + item.amount, 0)) },
+        { label: "Hospitality cash / cashless receipts", value: money(daily.values().reduce((sum, entry) => sum + entry.hospitalityReceipts, 0)) },
+        { label: "Approved shift expenses", value: money(matchingHospitalityExpenses
+          .filter((expense) => expense.status === "approved" || expense.status === "emergency")
+          .reduce((sum, expense) => sum + expense.amount, 0)) },
+        { label: "Family-use charges (not collected)", value: money(matchingHospitalitySales.filter((sale) => sale.kind === "family")
+          .reduce((sum, sale) => sum + hospitalitySaleTotal(sale.id), 0)) },
+        { label: "Customer credit sales (not collected in full)", value: money(matchingHospitalitySales.filter((sale) => sale.kind === "credit")
+          .reduce((sum, sale) => sum + hospitalitySaleTotal(sale.id), 0)) },
         { label: "Current open invoice balances", value: money(openInvoices.reduce((sum, invoice) => sum + currentBalance(invoice), 0)) },
         { label: "Tax recorded on issued invoices", value: money(invoiceTax) },
         { label: "Active users in period", value: new Set(matchingActivity.map((entry) => entry.actorId ?? entry.actorEmail ?? entry.actorLabel ?? entry.actor)).size },
       ];
-      note = "The default period is the last seven days. Billed sales use sent or paid invoices; verified receipts use the date a payment was verified. Cash movement is receipts less recorded expenses, not accounting profit. Current invoice balances include all dates. Tax shown is invoice tax only; MRA filings and remittances are not tracked separately.";
-      tableTitle = "Daily operating summary";
+      note = "The default period is the last seven days. Room/corporate invoices and verified room receipts remain separate from food/bar shift entries to avoid double-counting room-service folios. Food/bar sales include family-use and credit charges, which are shown separately and are not cash received. Hospitality receipts are dated to the shift that received them, including old-bill payments. Combined movement deducts approved motel expenses and approved/emergency shift expenses; it is not accounting profit. MRA and cashbook totals are staff-declared closeout figures, not independently verified.";
+      tableTitle = "Daily motel and hospitality summary";
       recordLabel = "active days";
     } else if (report === "bookings") {
       const matchingInvoices = invoiceRecords.filter((invoice) => isActiveInvoice(invoice) && invoiceInPeriod(invoice));
@@ -361,41 +515,80 @@ export async function GET(request: Request) {
       tableTitle = "Invoices and verified receipts";
       recordLabel = "transactions";
     } else if (report === "expenses") {
-      const filtered = matchingExpenses.sort((a, b) =>
-        b.spentOn.localeCompare(a.spentOn) || b.createdAt.getTime() - a.createdAt.getTime(),
-      );
-      rows = filtered.map((expense) => ({
-        date: expense.spentOn,
-        category: expense.category.replace(/_/g, " "),
-        description: expense.description,
-        amount: money(expense.amount),
-        method: expense.method.replace(/_/g, " "),
-        paidTo: expense.paidTo,
-        approvedBy: expense.approvedBy,
-        recordedBy: expense.createdBy,
-        note: expense.note,
-      }));
+      const shiftExpenseRows = hospitalityExpenseRecords.filter((expense) => {
+        const shiftDate = hospitalityShiftById.get(expense.shiftId)?.businessDate ?? "";
+        return inRange(shiftDate, from, to) &&
+          (!selectedStaff || staffMatches(expense.spentByLabel) || staffMatches(expense.requestedByLabel));
+      });
+      const combinedRows: (ReportRow & { dateSort: string; categorySort: string; amountValue: number })[] = [
+        ...matchingExpenses.map((expense) => ({
+          date: expense.spentOn,
+          source: "Motel / room operations",
+          shift: "—",
+          category: expense.category.replace(/_/g, " "),
+          description: expense.description,
+          amount: money(expense.amount),
+          method: expense.method.replace(/_/g, " "),
+          paidTo: expense.paidTo,
+          status: "recorded",
+          responsible: "—",
+          approvedBy: expense.approvedBy,
+          recordedBy: expense.createdBy,
+          note: expense.note,
+          dateSort: expense.spentOn,
+          categorySort: expense.category,
+          amountValue: expense.amount,
+        })),
+        ...shiftExpenseRows.map((expense) => ({
+          date: hospitalityShiftById.get(expense.shiftId)?.businessDate ?? "—",
+          source: "Food / bar shift",
+          shift: hospitalityShiftById.get(expense.shiftId)?.shiftCode ?? "—",
+          category: expense.department,
+          description: expense.description,
+          amount: money(expense.amount),
+          method: expense.method.replace(/_/g, " "),
+          paidTo: expense.paidTo,
+          status: expense.status,
+          responsible: expense.spentByLabel ?? expense.requestedByLabel,
+          approvedBy: expense.approvedByLabel,
+          recordedBy: expense.requestedByLabel,
+          note: expense.emergencyReason,
+          dateSort: hospitalityShiftById.get(expense.shiftId)?.businessDate ?? "",
+          categorySort: `hospitality_${expense.department}`,
+          amountValue: expense.amount,
+        })),
+      ].sort((a, b) => b.dateSort.localeCompare(a.dateSort));
+      rows = combinedRows.map(({ dateSort: _dateSort, categorySort: _categorySort, amountValue: _amountValue, ...row }) => row);
       const categories = new Map<string, number>();
-      for (const expense of filtered) categories.set(expense.category, (categories.get(expense.category) ?? 0) + expense.amount);
+      for (const expense of combinedRows) categories.set(expense.categorySort, (categories.get(expense.categorySort) ?? 0) + expense.amountValue);
       const topCategory = [...categories.entries()].sort((a, b) => b[1] - a[1])[0];
+      const approvedShiftExpenseTotal = shiftExpenseRows
+        .filter((expense) => expense.status === "approved" || expense.status === "emergency")
+        .reduce((sum, expense) => sum + expense.amount, 0);
       summary = [
-        { label: "Expense entries", value: filtered.length },
-        { label: "Recorded expenses", value: money(filtered.reduce((sum, expense) => sum + expense.amount, 0)) },
+        { label: "Expense entries", value: combinedRows.length },
+        { label: "Recorded expenses", value: money(combinedRows.reduce((sum, expense) => sum + expense.amountValue, 0)) },
+        { label: "Approved shift expenses", value: money(approvedShiftExpenseTotal) },
+        { label: "Pending shift expenses", value: money(shiftExpenseRows.filter((expense) => expense.status === "pending").reduce((sum, expense) => sum + expense.amount, 0)) },
         { label: "Largest expense category", value: topCategory ? `${topCategory[0].replace(/_/g, " ")} · ${money(topCategory[1])}` : "—" },
       ];
       columns = [
-        { key: "date", label: "Spent on" },
+        { key: "date", label: "Business date" },
+        { key: "source", label: "Source" },
+        { key: "shift", label: "Shift" },
         { key: "category", label: "Category" },
         { key: "description", label: "Description" },
         { key: "amount", label: "Amount (MWK)" },
         { key: "method", label: "Method" },
         { key: "paidTo", label: "Paid to" },
+        { key: "status", label: "Approval status" },
+        { key: "responsible", label: "Staff responsible" },
         { key: "approvedBy", label: "Approved by" },
         { key: "recordedBy", label: "Recorded by" },
-        { key: "note", label: "Note" },
+        { key: "note", label: "Note / emergency reason" },
       ];
-      note = "Expenses are shown using the date they were spent. This ledger only reflects expenses recorded in the system and may not include every business cost.";
-      tableTitle = "Expense detail";
+      note = "The expense ledger combines motel/room expenses with the separate food and bar shift expenses. Pending or rejected shift requests are shown but do not reduce the closeout's expected cash; approved and documented emergency expenses do. This ledger may not include every business cost.";
+      tableTitle = "Motel and hospitality expense detail";
       recordLabel = "expenses";
     } else if (report === "customer-balances") {
       const openInvoices = invoiceRecords.filter((invoice) =>

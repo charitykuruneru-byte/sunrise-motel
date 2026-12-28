@@ -1,0 +1,1 @@
+ALTER TABLE "hospitality_expenses" ADD COLUMN "spent_by_label" varchar(160);

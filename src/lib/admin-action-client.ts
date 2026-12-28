@@ -24,6 +24,53 @@ function requestBody(body: BodyInit | null | undefined): Record<string, unknown>
 function describeAction(path: string, method: string, body: Record<string, unknown>): ActionGuide {
   const action = typeof body.action === "string" ? body.action : "";
 
+  if (path === "/api/admin/hospitality-sales" && method === "POST") {
+    const guides: Record<string, ActionGuide> = {
+      "open-shift": {
+        title: "Open this hospitality shift?",
+        description: "This creates the dated food and bar shift ledger and records its opening cash. A shift can be opened only once per business date.",
+        confirmLabel: "Open shift",
+      },
+      "record-sale": {
+        title: "Record this food or bar transaction?",
+        description: "This saves itemized sales and tender records. Customer credit and family-use charges are explicitly excluded from collected cash.",
+        confirmLabel: "Record transaction",
+      },
+      "record-payment": {
+        title: "Record this old-bill payment?",
+        description: "This permanently records funds received today and applies them to the selected older customer balance.",
+        confirmLabel: "Record payment",
+      },
+      "record-expense": {
+        title: "Record this shift expense?",
+        description: "This records the amount, payment method and responsible staff member. Pending approval is excluded from the cash balance; documented emergency expenses are counted and flagged.",
+        confirmLabel: "Record expense",
+      },
+      "review-expense": {
+        title: "Review this shift expense?",
+        description: "This approves or rejects the expense and changes whether it affects shift reconciliation.",
+        confirmLabel: "Save expense decision",
+        alwaysConfirm: true,
+      },
+      "add-family-member": {
+        title: "Add this family member?",
+        description: "This adds the person to the register used to attribute family-use food and bar charges.",
+        confirmLabel: "Add family member",
+      },
+      "close-shift": {
+        title: "Close and reconcile this shift?",
+        description: "This locks the shift's sales entry, saves counted cash and declared payment/receipt totals, and records the person handing over. Review all figures before continuing.",
+        confirmLabel: "Close shift",
+        alwaysConfirm: true,
+      },
+    };
+    return guides[action] ?? {
+      title: "Save this hospitality ledger change?",
+      description: "This records a financial transaction in the dated shift ledger and audit trail.",
+      confirmLabel: "Save ledger change",
+    };
+  }
+
   if (path === "/api/admin/quotes" && method === "POST") {
     return {
       title: "Create this pro-forma invoice?",
