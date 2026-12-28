@@ -1045,7 +1045,7 @@ export default function HomePage() {
                 photograph in here was taken on this property, none of it stock.
               </p>
             </div>
-            <a className="hp-more" href="/gallery">Open the full gallery <MoveRight size={15} /></a>
+            <a className="hp-more" href="/gallery">Explore the Motel <MoveRight size={15} /></a>
           </div>
 
           <div className="hp-showcase-filters" role="group" aria-label="Choose what to look at">
@@ -1558,7 +1558,7 @@ export default function HomePage() {
               <h2 className="hp-h2" id="hp-gallery-heading">Have a look around</h2>
               <span className="hp-rule" aria-hidden="true" />
             </div>
-            <a className="hp-more" href="/gallery">Open the full gallery <MoveRight size={15} /></a>
+            <a className="hp-more" href="/gallery">Explore the Motel <MoveRight size={15} /></a>
           </div>
 
           {gallery.length > 0 ? (
@@ -1572,7 +1572,7 @@ export default function HomePage() {
                     height={600}
                     fallbackLabel={shot.category}
                   />
-                  <figcaption>{shot.caption || shot.title}</figcaption>
+                  <figcaption>{shot.caption ? `${shot.caption.slice(0, 180)}${shot.caption.length > 180 ? "…" : ""}` : shot.title}</figcaption>
                 </figure>
               ))}
             </Reveal>
@@ -1780,7 +1780,7 @@ export default function HomePage() {
               <a href="/dine">Restaurant &amp; room service</a>
               <a href="/unwind">Braai, events &amp; functions</a>
               <a href="/connect">Wi-Fi &amp; workspace</a>
-              <a href="/gallery">Property gallery</a>
+              <a href="/gallery">Explore the Motel</a>
               <button type="button" onClick={() => setReviewDialogOpen(true)}>Rate your stay</button>
               <a href="/admin">Manager portal</a>
             </nav>

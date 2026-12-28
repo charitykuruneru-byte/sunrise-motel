@@ -180,8 +180,10 @@ export async function buildInvoicePdf(d: InvoiceData): Promise<Uint8Array> {
   const M = 44;
 
   const isPaid = d.amountPaid >= d.totalAmount && d.totalAmount > 0;
+  const isPartiallyPaid = d.amountPaid > 0 && d.amountPaid < d.totalAmount;
   const isCancelled = d.status === "cancelled";
-  const docTitle = isCancelled ? "CANCELLED PRO-FORMA" : isPaid ? "PAYMENT CONFIRMATION" : "PRO-FORMA INVOICE";
+  const docTitle = isCancelled ? "CANCELLED INVOICE" : isPaid ? "PAYMENT CONFIRMATION" : "INVOICE";
+  const statusLabel = isCancelled ? "Cancelled" : isPaid ? "Paid" : isPartiallyPaid ? "Partially paid" : "Awaiting payment";
 
   // Top band + emblem
   page.drawRectangle({ x: 0, y: height - 10, width, height: 10, color: ORANGE });
@@ -195,7 +197,7 @@ export async function buildInvoicePdf(d: InvoiceData): Promise<Uint8Array> {
   rightText(page, `Invoice No: ${d.invoiceNumber}`, width - M, height - 78, 9.5, bold, INK);
   rightText(page, `${d.referenceLabel ?? "Booking Ref"}: ${d.reference}`, width - M, height - 91, 9, font, INK);
   rightText(page, `Issued: ${formatMalawiDate(d.issueDate)} (CAT)`, width - M, height - 104, 9, font, MUTED);
-  rightText(page, `Status: ${d.status.replace("_", " ").toUpperCase()}`, width - M, height - 117, 9, font, MUTED);
+  rightText(page, `Status: ${statusLabel.toUpperCase()}`, width - M, height - 117, 9, font, MUTED);
 
   page.drawLine({ start: { x: M, y: height - 130 }, end: { x: width - M, y: height - 130 }, thickness: 1.2, color: ORANGE });
 
@@ -304,7 +306,9 @@ export async function buildInvoicePdf(d: InvoiceData): Promise<Uint8Array> {
     page,
     isPaid
       ? "Payment has been recorded. This confirmation is not an MRA tax invoice or fiscal receipt."
-      : "PRO-FORMA ONLY — this quotation is not an MRA tax invoice or fiscal receipt. An official fiscal document is issued separately where required.",
+      : isCancelled
+        ? "This invoice has been cancelled. No payment is due."
+        : "Please settle the balance shown above. This document is not an MRA tax invoice or fiscal receipt. An official fiscal document is issued separately where required.",
     M,
     footerY + 10,
     8,

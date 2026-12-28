@@ -71,6 +71,11 @@ type Home = {
     items: { id: string; category: string; description: string; qty: number; unitPrice: number; amount: number; status: string; createdAt: string }[];
   };
   invoices: { invoiceNumber: string; totalAmount: number; amountPaid: number; balanceDue: number; status: string; createdAt: string; url: string }[];
+  corporateAccount: {
+    companyName: string;
+    quotes: { id: string; quoteNumber: string; status: string; checkIn: string; checkOut: string; totalAmount: number; createdAt: string; downloadUrl: string }[];
+    invoices: { id: string; invoiceNumber: string; totalAmount: number; amountPaid: number; balanceDue: number; status: string; createdAt: string; url: string }[];
+  } | null;
   orders: {
     id: string;
     orderNumber: string;
@@ -1106,6 +1111,41 @@ function BillTab({ home }: { home: Home }) {
   const folio = home.folio;
   return (
     <div className="space-y-3">
+      {home.corporateAccount && (
+        <section className="rounded-xl border border-[var(--line)] bg-white p-4">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <p className="text-xs font-bold uppercase tracking-wide text-[var(--muted)]">Company account</p>
+              <h2 className="mt-1 text-lg font-bold">{home.corporateAccount.companyName}</h2>
+              <p className="text-xs text-[var(--muted)]">Quotations, invoices and account balance for this billing email.</p>
+            </div>
+            <ShieldCheck size={19} className="text-[var(--orange)]" aria-hidden="true" />
+          </div>
+          <div className="mt-4 space-y-3">
+            {home.corporateAccount.quotes.map((quote) => (
+              <div key={quote.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--line)] p-3 text-sm">
+                <div>
+                  <p className="font-semibold">{quote.quoteNumber} · {quote.status === "requested" ? "Needs review" : quote.status}</p>
+                  <p className="text-[11px] text-[var(--muted)]">{quote.checkIn} to {quote.checkOut} · {money(quote.totalAmount)}</p>
+                </div>
+                <a className="admin-btn" href={quote.downloadUrl}><Receipt size={14} /> Download quotation</a>
+              </div>
+            ))}
+            {home.corporateAccount.invoices.map((invoice) => (
+              <div key={invoice.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[var(--line)] p-3 text-sm">
+                <div>
+                  <p className="font-semibold">{invoice.invoiceNumber} · {invoice.status === "paid" ? "Paid" : invoice.status === "cancelled" ? "Cancelled" : "Awaiting payment"}</p>
+                  <p className="text-[11px] text-[var(--muted)]">Total {money(invoice.totalAmount)} · paid {money(invoice.amountPaid)} · due {money(invoice.balanceDue)}</p>
+                </div>
+                <a className="admin-btn" href={invoice.url} target="_blank" rel="noreferrer"><Receipt size={14} /> Download invoice</a>
+              </div>
+            ))}
+            {!home.corporateAccount.quotes.length && !home.corporateAccount.invoices.length && (
+              <p className="text-sm text-[var(--muted)]">No company quotations or invoices yet.</p>
+            )}
+          </div>
+        </section>
+      )}
       <section className="rounded-xl border border-[var(--line)] bg-white p-4">
         <p className="text-xs uppercase tracking-wide text-[var(--muted)]">Balance due at check-out</p>
         <p className="text-3xl font-black">{money(folio.balanceDue)}</p>

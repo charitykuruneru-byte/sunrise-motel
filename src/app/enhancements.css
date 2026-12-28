@@ -137,7 +137,7 @@
 .gallery-tile-label small { font-size: 9px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--orange); }
 .gallery-more { display: flex; justify-content: center; margin-top: 16px; }
 .gallery-more a { padding: 0 18px; }
-.lightbox-caption { margin: 10px 0 0; font-size: 12px; color: rgba(255, 255, 255, 0.75); }
+.lightbox-caption { margin: 10px 0 0; font-size: 12px; color: rgba(255, 255, 255, 0.75); line-height: 1.65; white-space: pre-line; overflow-wrap: anywhere; }
 
 /* ================= SELL GRID: swipeable, same-height, always-shoppable cards ================= */
 /* Mobile: horizontal snap carousel (one card ≈ 85vw). Desktop: keeps the grid. */

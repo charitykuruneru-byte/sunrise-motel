@@ -37,7 +37,7 @@
   background: #edc889;
 }
 
-/* Drawer-only links must not compete with the six primary destinations. */
+/* Drawer-only links must not compete with the main public destinations. */
 .site-primary-nav .nav-divider,
 .site-primary-nav .nav-utility-link,
 .site-primary-nav .nav-drawer-contact {

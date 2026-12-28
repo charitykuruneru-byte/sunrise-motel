@@ -4,8 +4,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { menuItemsTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
-import { requireRestaurantManager } from "@/lib/desk-auth";
-import { readSession } from "@/lib/staff-auth";
+import { isManagerRole, readSession } from "@/lib/staff-auth";
 import { revalidateLiveContent } from "@/lib/revalidate";
 
 export const dynamic = "force-dynamic";
@@ -81,8 +80,8 @@ function parseMenuInput(body: Record<string, unknown>): MenuInput | string {
 async function manager(request: Request) {
   const user = await readSession(request);
   if (!user) return { error: NextResponse.json({ error: "Please sign in." }, { status: 401 }) };
-  const denied = requireRestaurantManager(user);
-  return denied ? { error: denied } : { user };
+  if (!isManagerRole(user.role)) return { error: NextResponse.json({ error: "Manager access required." }, { status: 403 }) };
+  return { user };
 }
 
 export async function GET(request: Request) {

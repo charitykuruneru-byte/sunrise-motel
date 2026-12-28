@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { desc, eq, inArray } from "drizzle-orm";
+import { desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
 import {
   folioItemsTable,
@@ -10,6 +10,7 @@ import {
   messagesTable,
   orderItemsTable,
   ordersTable,
+  quoteRequestsTable,
   serviceTasksTable,
 } from "@/db/schema";
 import { readGuestSession } from "@/lib/guest-auth";
@@ -44,6 +45,17 @@ export async function GET(request: Request) {
       db.select().from(menuItemsTable).orderBy(menuItemsTable.category),
       db.select().from(guestAccountsTable).where(eq(guestAccountsTable.id, session.accountId)).limit(1),
     ]);
+    const corporateEmail = account[0]?.loginEmail?.trim().toLowerCase() || session.email?.trim().toLowerCase() || "";
+    const [corporateQuotes, corporateInvoices] = corporateEmail
+      ? await Promise.all([
+          db.select().from(quoteRequestsTable)
+            .where(sql`lower(${quoteRequestsTable.contactEmail}) = ${corporateEmail}`)
+            .orderBy(desc(quoteRequestsTable.createdAt)),
+          db.select().from(invoicesTable)
+            .where(sql`lower(${invoicesTable.guestEmail}) = ${corporateEmail}`)
+            .orderBy(desc(invoicesTable.issuedAt)),
+        ])
+      : [[], []];
 
     const stay = active[0] ?? null;
     const room = stay ? await roomForBooking(stay) : null;
@@ -144,6 +156,29 @@ export async function GET(request: Request) {
         balanceDue: inv.balanceDue, status: inv.status, createdAt: inv.createdAt,
         url: `/api/invoices/${inv.bookingRef}`,
       })),
+      corporateAccount: corporateQuotes.length || corporateInvoices.length ? {
+        companyName: corporateQuotes.find((quote) => quote.companyName)?.companyName ?? corporateInvoices[0]?.guestName ?? session.guestName,
+        quotes: corporateQuotes.map((quote) => ({
+          id: quote.id,
+          quoteNumber: quote.quoteNumber,
+          status: quote.status,
+          checkIn: quote.checkIn,
+          checkOut: quote.checkOut,
+          totalAmount: quote.totalAmount,
+          createdAt: quote.createdAt,
+          downloadUrl: `/api/guest/quotes/${quote.id}`,
+        })),
+        invoices: corporateInvoices.map((invoice) => ({
+          id: invoice.id,
+          invoiceNumber: invoice.invoiceNumber,
+          totalAmount: invoice.totalAmount,
+          amountPaid: invoice.amountPaid,
+          balanceDue: invoice.balanceDue,
+          status: invoice.status,
+          createdAt: invoice.issuedAt,
+          url: `/api/invoices/${invoice.id}`,
+        })),
+      } : null,
       orders: guestOrders.map((order) => ({
         id: order.id, orderNumber: order.orderNumber, status: order.status, total: order.total,
         note: order.note, service: order.service, placedAt: order.placedAt, deliveredAt: order.deliveredAt,

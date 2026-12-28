@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { db } from "@/db";
 import { bookings, invoicesTable } from "@/db/schema";
 import { buildInvoicePdf, parseExtras, parseInvoiceLineItems, quoteRequestIdFromInvoiceLines } from "@/lib/invoice-pdf";
-import { eq, or } from "drizzle-orm";
+import { desc, eq, or } from "drizzle-orm";
 
 export const dynamic = "force-dynamic";
 
@@ -13,9 +13,15 @@ export async function GET(_request: Request, context: { params: Promise<{ refere
     const ref = rawReference.toUpperCase();
     const [booking] = await db.select().from(bookings).where(eq(bookings.reference, ref)).limit(1);
     if (!booking) {
-      const [standaloneInvoice] = await db.select().from(invoicesTable)
-        .where(or(eq(invoicesTable.bookingRef, ref), eq(invoicesTable.invoiceNumber, ref), eq(invoicesTable.id, rawReference)))
+      let [standaloneInvoice] = await db.select().from(invoicesTable)
+        .where(or(eq(invoicesTable.invoiceNumber, ref), eq(invoicesTable.id, rawReference)))
         .limit(1);
+      if (!standaloneInvoice) {
+        [standaloneInvoice] = await db.select().from(invoicesTable)
+          .where(eq(invoicesTable.bookingRef, ref))
+          .orderBy(desc(invoicesTable.issuedAt))
+          .limit(1);
+      }
       if (!standaloneInvoice) return NextResponse.json({ error: `No invoice found for reference ${ref}.` }, { status: 404 });
       const quoteRequestId = quoteRequestIdFromInvoiceLines(standaloneInvoice.lineItemsJson);
       const quoteLineItems = quoteRequestId

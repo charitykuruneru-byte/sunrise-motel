@@ -7,6 +7,22 @@ import SiteNav from "@/components/site-nav";
 
 type QuoteRoom = { roomTypeId: string; roomType: string; quantity: number; guestsPerRoom: number };
 type RoomOption = { id: string; name: string; rate: number; sleeps: number; availableCount: number };
+type MealPeriod = "breakfast" | "lunch" | "dinner";
+type MealOption = { id: string; name: string; price: number; category: string; mealPeriod: MealPeriod | null; is_available: boolean };
+type QuoteMeal = { mealPeriod: MealPeriod; menuItemId: string; servingsPerDay: number };
+type QuoteLineSummary = {
+  kind: "room" | "meal";
+  roomType?: string;
+  quantity: number;
+  guestsPerRoom?: number;
+  nights: number;
+  name?: string;
+  mealPeriod?: MealPeriod;
+  servingsPerDay?: number;
+  subtotal: number;
+  taxAmount: number;
+  total: number;
+};
 type QuoteResult = {
   quoteNumber: string;
   totalAmount: number;
@@ -15,9 +31,16 @@ type QuoteResult = {
   availabilityNote: string;
   validUntil: string;
   roomLinesJson: string;
+  lineItems: QuoteLineSummary[];
+  confirmationEmailSent: boolean;
 };
 
 const money = (amount: number) => `MWK ${Math.round(amount).toLocaleString("en-US")}`;
+const mealItemMatches = (item: MealOption, period: MealPeriod) =>
+  item.mealPeriod ? item.mealPeriod === period :
+    item.name.toLowerCase().includes("breakfast") || item.category.toLowerCase().includes("breakfast")
+      ? period === "breakfast"
+      : period !== "breakfast";
 
 function malawiDay(daysFromNow: number) {
   const now = new Date();
@@ -36,6 +59,8 @@ function malawiDay(daysFromNow: number) {
 export default function GroupQuotePage() {
   const [rooms, setRooms] = useState<RoomOption[]>([]);
   const [roomLines, setRoomLines] = useState<QuoteRoom[]>([]);
+  const [mealOptions, setMealOptions] = useState<Record<MealPeriod, MealOption[]>>({ breakfast: [], lunch: [], dinner: [] });
+  const [meals, setMeals] = useState<QuoteMeal[]>([]);
   const [checkIn, setCheckIn] = useState(() => malawiDay(7));
   const [checkOut, setCheckOut] = useState(() => malawiDay(9));
   const [companyName, setCompanyName] = useState("");
@@ -66,6 +91,15 @@ export default function GroupQuotePage() {
         if (active) setError(loadError instanceof Error ? loadError.message : "Could not load room options.");
       })
       .finally(() => { if (active) setLoadingRooms(false); });
+    const periods: MealPeriod[] = ["breakfast", "lunch", "dinner"];
+    void Promise.all(periods.map(async (period) => {
+      const response = await fetch(`/api/menu/live?meal=${period}`);
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Could not load ${period} options.`);
+      return [period, (data.items ?? []).filter((item: MealOption) => item.is_available && mealItemMatches(item, period))] as const;
+    }))
+      .then((entries) => { if (active) setMealOptions(Object.fromEntries(entries) as Record<MealPeriod, MealOption[]>); })
+      .catch((loadError: unknown) => { if (active) setError(loadError instanceof Error ? loadError.message : "Could not load meal options."); });
     return () => { active = false; };
   }, []);
 
@@ -90,11 +124,15 @@ export default function GroupQuotePage() {
       const response = await fetch("/api/quotes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ companyName, contactName, contactEmail, contactPhone, checkIn, checkOut, rooms: roomLines, notes }),
+        body: JSON.stringify({ companyName, contactName, contactEmail, contactPhone, checkIn, checkOut, rooms: roomLines, meals, notes }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || "Could not submit the quote request.");
-      setSuccess(data.quote as QuoteResult);
+      setSuccess({
+        ...data.quote,
+        lineItems: data.estimate.lineItems,
+        confirmationEmailSent: data.confirmationEmailSent === true,
+      } as QuoteResult);
     } catch (submitError) {
       setError(submitError instanceof Error ? submitError.message : "Could not submit the quote request. Please try again.");
     } finally {
@@ -107,9 +145,9 @@ export default function GroupQuotePage() {
       <SiteNav />
       <main className="quote-page">
         <section className="quote-hero">
-          <span className="quote-eyebrow"><Building2 size={15} /> GROUP &amp; COMPANY STAYS</span>
+          <span className="quote-eyebrow"><Building2 size={15} /> CORPORATE BOOKINGS</span>
           <h1>Plan your team&apos;s stay.</h1>
-          <p>Tell us who is travelling and when. We&apos;ll prepare a room-by-room estimate for your company or group.</p>
+          <p>Build a clear estimate for accommodation and optional breakfast, lunch, and dinner. Your company is the billed customer.</p>
           <div className="quote-promise"><CalendarDays size={17} /><span>Estimate only — this request does not reserve rooms or require payment.</span></div>
         </section>
 
@@ -119,9 +157,9 @@ export default function GroupQuotePage() {
             <section className="quote-form-section">
               <h2>1. Contact details</h2>
               <div className="quote-grid">
-                <label>Company or organisation <span>Optional</span><input maxLength={180} value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="Company name" /></label>
+                <label>Company or organisation<input required maxLength={180} value={companyName} onChange={(event) => setCompanyName(event.target.value)} placeholder="Company name" /></label>
                 <label>Contact person<input required maxLength={160} value={contactName} onChange={(event) => setContactName(event.target.value)} placeholder="Full name" /></label>
-                <label>Email address <span>Provide email or phone</span><input type="email" maxLength={180} value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} placeholder="name@company.com" /></label>
+                <label>Company billing email<input required type="email" maxLength={180} value={contactEmail} onChange={(event) => setContactEmail(event.target.value)} placeholder="accounts@company.com" /></label>
                 <label>Phone number<input type="tel" maxLength={40} value={contactPhone} onChange={(event) => setContactPhone(event.target.value)} placeholder="+265 ..." /></label>
               </div>
             </section>
@@ -156,14 +194,42 @@ export default function GroupQuotePage() {
             </section>
 
             <section className="quote-form-section">
-              <h2>3. Anything else?</h2>
+              <h2>3. Meals (optional)</h2>
+              <p className="quote-meal-intro">Choose any meals your team wants. Leave a meal set to “Not included” if they only need accommodation.</p>
+              <div className="quote-meal-grid">
+                {(["breakfast", "lunch", "dinner"] as const).map((period) => {
+                  const selected = meals.find((meal) => meal.mealPeriod === period);
+                  return (
+                    <div className="quote-meal-card" key={period}>
+                      <label>{period[0].toUpperCase() + period.slice(1)}
+                        <select value={selected?.menuItemId ?? ""} onChange={(event) => {
+                          const menuItemId = event.target.value;
+                          setMeals((items) => [
+                            ...items.filter((item) => item.mealPeriod !== period),
+                            ...(menuItemId ? [{ mealPeriod: period, menuItemId, servingsPerDay: Math.max(1, roomLines.reduce((sum, line) => sum + line.quantity * line.guestsPerRoom, 0)) }] : []),
+                          ]);
+                        }}>
+                          <option value="">Not included</option>
+                          {mealOptions[period].map((item) => <option key={item.id} value={item.id}>{item.name} · {money(item.price)} each</option>)}
+                        </select>
+                      </label>
+                      {selected && <label>Servings per day<input type="number" min="1" max="200" value={selected.servingsPerDay} onChange={(event) => setMeals((items) => items.map((item) => item.mealPeriod === period ? { ...item, servingsPerDay: Number(event.target.value) } : item))} /></label>}
+                    </div>
+                  );
+                })}
+              </div>
+              <small className="quote-availability-note">Meal totals use the selected servings per day multiplied by the number of nights. Menu prices are confirmed when we review the quote.</small>
+            </section>
+
+            <section className="quote-form-section">
+              <h2>4. Anything else?</h2>
               <label>Special requirements <span>Optional</span><textarea maxLength={2000} rows={4} value={notes} onChange={(event) => setNotes(event.target.value)} placeholder="Meeting space, arrival times, accessibility needs, or other requests" /></label>
             </section>
             </fieldset>
 
             {error && <p className="quote-error" role="alert">{error}</p>}
             <button className="quote-submit" type="submit" disabled={submitting || loadingRooms || roomLines.length === 0 || Boolean(success)}>
-              {success ? "Request received" : submitting ? <><Loader2 size={17} className="quote-spin" /> Preparing estimate…</> : <>Request group estimate <ArrowRight size={17} /></>}
+              {success ? "Request received" : submitting ? <><Loader2 size={17} className="quote-spin" /> Preparing estimate…</> : <>Request corporate estimate <ArrowRight size={17} /></>}
             </button>
           </form>
 
@@ -174,15 +240,31 @@ export default function GroupQuotePage() {
                 <span className="quote-eyebrow">REQUEST RECEIVED</span>
                 <h2>Your estimate is ready.</h2>
                 <p className="quote-reference">{success.quoteNumber}</p>
+                <p className={`quote-email-status ${success.confirmationEmailSent ? "" : "is-failed"}`} role={success.confirmationEmailSent ? "status" : "alert"}>
+                  {success.confirmationEmailSent
+                    ? `We sent a receipt and next-step details to ${contactEmail}.`
+                    : `Your request is saved, but we could not send a confirmation email. Please contact our front desk at +265 998 688 332 and quote ${success.quoteNumber}.`}
+                </p>
                 <dl>
                   <div><dt>Estimated stay total</dt><dd>{money(success.totalAmount)}</dd></div>
                   <div><dt>Before tax</dt><dd>{money(success.subtotal)}</dd></div>
                   <div><dt>VAT included / calculated</dt><dd>{money(success.taxAmount)}</dd></div>
                   <div><dt>Rooms requested</dt><dd>{selectedRooms}</dd></div>
                 </dl>
+                <div className="quote-result-lines">
+                  <strong>Itemized estimate</strong>
+                  {success.lineItems.map((line, index) => (
+                    <div key={`${line.roomType ?? line.name}-${index}`}>
+                      <span>
+                        {line.kind === "meal" ? `${line.mealPeriod} · ${line.name} (${line.quantity} servings)` : `${line.quantity} × ${line.roomType} room${line.quantity === 1 ? "" : "s"}`}
+                      </span>
+                      <b>{money(line.total)}</b>
+                    </div>
+                  ))}
+                </div>
                 <p className="quote-caveat">{success.availabilityNote}</p>
                 <p className="quote-validity">Your estimate is valid until {new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "Africa/Blantyre" }).format(new Date(success.validUntil))}.</p>
-                <button type="button" className="quote-reset" onClick={() => { setSuccess(null); setCompanyName(""); setContactName(""); setContactEmail(""); setContactPhone(""); setNotes(""); setRoomLines([]); }}>Start another inquiry</button>
+                <button type="button" className="quote-reset" onClick={() => { setSuccess(null); setCompanyName(""); setContactName(""); setContactEmail(""); setContactPhone(""); setNotes(""); setRoomLines([]); setMeals([]); }}>Start another inquiry</button>
               </div>
             ) : (
               <div className="quote-aside-card">
@@ -191,7 +273,7 @@ export default function GroupQuotePage() {
                 <ol>
                   <li><span>1</span><div><strong>We calculate the stay</strong><p>Room rates are estimated using the motel&apos;s current pricing rules.</p></div></li>
                   <li><span>2</span><div><strong>A manager reviews availability</strong><p>No rooms are held while an inquiry is being reviewed.</p></div></li>
-                  <li><span>3</span><div><strong>We contact your group</strong><p>We&apos;ll follow up using the contact details you provide.</p></div></li>
+                  <li><span>3</span><div><strong>We contact your company</strong><p>We&apos;ll follow up using the company billing email you provide.</p></div></li>
                 </ol>
                 <Link href="/stay" className="quote-contact">Explore rooms <ArrowRight size={15} /></Link>
               </div>
@@ -222,6 +304,9 @@ export default function GroupQuotePage() {
         .quote-add, .quote-reset { display: inline-flex; align-items: center; gap: 7px; margin-top: 15px; border: 0; background: transparent; color: #96591e; font: inherit; font-size: 13px; font-weight: 750; cursor: pointer; }
         .quote-add:disabled { color: #9c948b; cursor: not-allowed; }
         .quote-availability-note { display: block; margin-top: 8px; color: #827970; line-height: 1.5; }
+        .quote-meal-intro { margin: -5px 0 14px; color: #766e65; font-size: 13px; line-height: 1.5; }
+        .quote-meal-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+        .quote-meal-card { display: grid; gap: 12px; padding: 14px; border: 1px solid #eee9e3; border-radius: 12px; background: #fdfcfb; }
         .quote-submit { display: flex; justify-content: center; align-items: center; gap: 10px; width: 100%; min-height: 52px; margin-top: 24px; border: 0; border-radius: 11px; background: #a15f24; color: white; font: inherit; font-weight: 750; cursor: pointer; }
         .quote-submit:disabled { opacity: .6; cursor: not-allowed; }
         .quote-error { padding: 12px; border: 1px solid #edc9c0; border-radius: 10px; background: #fff6f4; color: #8c2d20; font-size: 13px; line-height: 1.5; }
@@ -236,10 +321,15 @@ export default function GroupQuotePage() {
         .quote-contact { display: inline-flex; align-items: center; gap: 7px; margin-top: 25px; color: #97591f; font-size: 13px; font-weight: 750; text-decoration: none; }
         .quote-result-check { display: grid; place-items: center; width: 36px; height: 36px; margin-bottom: 14px; border-radius: 50%; background: #e9f5ec; color: #287544; font-size: 22px; font-weight: 800; }
         .quote-reference { margin: -10px 0 17px; color: #8a8178; font-size: 12px; font-weight: 700; letter-spacing: .08em; }
+        .quote-email-status { margin: 0 0 16px; padding: 11px 12px; border: 1px solid #d5e7d8; border-radius: 9px; background: #f2f8f3; color: #286840; font-size: 13px; line-height: 1.55; }
+        .quote-email-status.is-failed { border-color: #e8c9bf; background: #fcf4f1; color: #8c3d2c; }
         .quote-result dl { display: grid; gap: 11px; margin: 0; }
         .quote-result dl div { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; }
         .quote-result dt { color: #726a61; }
         .quote-result dd { margin: 0; color: #29231e; font-weight: 750; text-align: right; }
+        .quote-result-lines { display: grid; gap: 8px; margin-top: 17px; padding-top: 14px; border-top: 1px solid #eee9e3; font-size: 12px; }
+        .quote-result-lines > div { display: flex; justify-content: space-between; gap: 12px; color: #645d55; }
+        .quote-result-lines b { flex: 0 0 auto; color: #29231e; }
         .quote-result dl div:first-child { padding-bottom: 12px; border-bottom: 1px solid #eee9e3; }
         .quote-result dl div:first-child dd { color: #96591e; font-size: 17px; }
         .quote-caveat { margin: 18px 0 0; padding: 12px; border-radius: 10px; background: #fbf5ec; color: #645747; font-size: 12px; line-height: 1.55; }
@@ -248,6 +338,7 @@ export default function GroupQuotePage() {
         .quote-spin { animation: quote-spin 1s linear infinite; }
         @keyframes quote-spin { to { transform: rotate(360deg); } }
         @media (max-width: 800px) { .quote-layout { grid-template-columns: 1fr; } .quote-aside { position: static; } }
+        @media (max-width: 800px) { .quote-meal-grid { grid-template-columns: 1fr; } }
         @media (max-width: 560px) { .quote-page { padding: 42px 14px 60px; } .quote-grid { grid-template-columns: 1fr; } .quote-room-line { grid-template-columns: 1fr 1fr; } .quote-room-line label:first-child { grid-column: 1 / -1; } .quote-remove { justify-self: end; } .quote-promise { align-items: flex-start; border-radius: 12px; text-align: left; line-height: 1.45; } }
       `}</style>
     </>

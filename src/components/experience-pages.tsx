@@ -55,6 +55,7 @@ import { SunriseLogo } from "@/components/sunrise-logo";
 // them. Imported rather than typed out here so a room card, a slide and the hero
 // strip can never drift back to a picture that is of some other room.
 import { photosOf } from "@/lib/media-catalog";
+import { DEFAULT_SITE_CONTENT } from "@/lib/site-content-defaults";
 
 /** The picture a room card falls back to when the row has no photo of its own. */
 const roomFallback = (roomTypeId: string) => photosOf(roomTypeId)[0]?.src ?? photosOf("standard")[0]?.src ?? "";
@@ -135,14 +136,16 @@ export function PageFrame({ children, active }: { children: ReactNode; active: s
             <div>
               <strong>EXPLORE</strong>
               <a href="/stay">Rooms & Stay</a>
-              <a href="/dine">Restaurant & Menu</a>
-              <a href="/unwind">Events & Braai</a>
-              <a href="/connect">Work & Coffee</a>
+              <a href="/menu">Our Food Menu</a>
+              <a href="/unwind">Events</a>
+              <a href="/connect">Wi-Fi</a>
+              <a href="/gallery">Explore the Motel</a>
             </div>
             <div>
               <strong>LOCATION & CONTACT</strong>
               <p><MapPin size={13} /> Mzimba Road, behind Bwasila Secondary School, Area 5, Lilongwe</p>
               <p><Phone size={13} /> +265 998 688 332</p>
+              <a href="/contact">Contact us</a>
               <a href="https://wa.me/265998688332" target="_blank" rel="noreferrer">
                 <MessageCircle size={13} /> WhatsApp Front Desk
               </a>
@@ -163,6 +166,8 @@ export function PageFrame({ children, active }: { children: ReactNode; active: s
 
 // ---------------- GALLERY (shared grid + lightbox) ----------------
 export type GalleryImageItem = { id: string; title: string; category: string; imageUrl: string; altText: string; caption: string | null };
+
+const galleryCategoryLabel = (category: string) => category === "Dining" ? "Food" : category;
 
 export function GalleryGrid({ limit, showHeading = true }: { limit?: number; showHeading?: boolean }) {
   const [images, setImages] = useState<GalleryImageItem[]>([]);
@@ -201,7 +206,7 @@ export function GalleryGrid({ limit, showHeading = true }: { limit?: number; sho
       )}
       <div className="gallery-filter-row">
         {categories.map((c) => (
-          <button key={c} className={filter === c ? "active" : ""} onClick={() => setFilter(c)}>{c}</button>
+          <button key={c} className={filter === c ? "active" : ""} onClick={() => setFilter(c)}>{galleryCategoryLabel(c)}</button>
         ))}
       </div>
       <div className="gallery-grid sell-grid">
@@ -216,7 +221,7 @@ export function GalleryGrid({ limit, showHeading = true }: { limit?: number; sho
               height={750}
               fallbackLabel={img.title}
             />
-            <span className="gallery-tile-label sell-label"><strong>{img.title}</strong><small>{img.category}</small></span>
+            <span className="gallery-tile-label sell-label"><strong>{img.title}</strong><small>{galleryCategoryLabel(img.category)}</small></span>
           </button>
         ))}
       </div>
@@ -233,7 +238,7 @@ export function GalleryGrid({ limit, showHeading = true }: { limit?: number; sho
             <button className="slideshow-close-btn" onClick={() => setLightbox(null)} aria-label="Close"><X size={20} /></button>
             <div className="slideshow-top-header">
               <div>
-                <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> {visible[lightbox.index].category}</span>
+                <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> {galleryCategoryLabel(visible[lightbox.index].category)}</span>
                 <h2>{visible[lightbox.index].title}</h2>
               </div>
               <span className="slide-counter">{lightbox.index + 1} / {visible.length}</span>
@@ -263,13 +268,27 @@ export function GalleryGrid({ limit, showHeading = true }: { limit?: number; sho
 }
 
 export function GalleryPage() {
+  const [copy, setCopy] = useState(DEFAULT_SITE_CONTENT);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/site-content", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load gallery page copy.");
+        const data = await response.json();
+        if (active && data.content) setCopy((current) => ({ ...current, ...data.content }));
+      })
+      .catch((error) => console.error("Could not load gallery page copy:", error));
+    return () => { active = false; };
+  }, []);
+
   return (
     <PageFrame active="Gallery">
       <section className="mobile-hero-section hero-compact">
         <div className="hero-content-wrapper">
-          <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> GALLERY</span>
-          <h1 className="hero-headline">Take a look <em>around.</em></h1>
-          <p className="hero-description">Rooms, the courtyard, what the kitchen is serving and how the evenings feel at Sunrise Motel, Area 5.</p>
+          <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> {copy.galleryEyebrow}</span>
+          <h1 className="hero-headline">{copy.galleryTitle}</h1>
+          {copy.galleryIntro && <p className="hero-description">{copy.galleryIntro}</p>}
         </div>
       </section>
       <section className="mobile-rooms-section">

@@ -181,6 +181,10 @@ export async function GET(request: Request) {
     };
     const currentBalance = (invoice: (typeof invoiceRecords)[number]) =>
       Math.max(0, invoice.balanceDue ?? invoice.totalAmount - (invoice.amountPaid ?? 0));
+    const invoicePaymentStatus = (invoice: (typeof invoiceRecords)[number]) =>
+      invoice.status === "cancelled" ? "Cancelled"
+        : currentBalance(invoice) === 0 ? "Paid"
+          : invoice.amountPaid > 0 ? "Partially paid" : "Awaiting payment";
     const isIssuedInvoice = (invoice: (typeof invoiceRecords)[number]) =>
       invoice.status === "sent" || invoice.status === "paid";
     const isActiveInvoice = (invoice: (typeof invoiceRecords)[number]) => invoice.status !== "cancelled";
@@ -293,13 +297,13 @@ export async function GET(request: Request) {
       );
       const invoiceRows: (ReportRow & { dateSort: string })[] = matchingInvoices.map((invoice) => ({
         date: malawiDatePart(invoice.issuedAt),
-        type: invoice.status === "proforma" ? "Pro-forma estimate" : "Invoice",
+        type: invoice.status === "proforma" ? "Draft invoice" : "Invoice",
         reference: invoice.invoiceNumber,
         guest: invoice.guestName,
         phone: invoice.guestPhone,
         booking: invoice.bookingRef,
         room: invoice.roomType,
-        status: invoice.status,
+        status: invoicePaymentStatus(invoice),
         amount: money(invoice.totalAmount),
         tax: money(invoice.taxAmount),
         currentBalance: money(currentBalance(invoice)),
@@ -353,7 +357,7 @@ export async function GET(request: Request) {
         { label: "Verified receipts in period", value: money(verifiedPayments.reduce((sum, payment) => sum + payment.amount, 0)) },
         { label: "Current balance on selected invoices", value: money(matchingInvoices.reduce((sum, invoice) => sum + currentBalance(invoice), 0)) },
       ];
-      note = "Pro-forma rows are estimates and are excluded from billed sales and the MRA / VAT summary. Receipts are counted on the date they were verified. Current balances are present-day invoice balances, not historical balances as of the selected date.";
+      note = "Draft invoice records are excluded from billed sales and the MRA / VAT summary. Receipts are counted on the date they were verified. Current balances are present-day invoice balances, not historical balances as of the selected date.";
       tableTitle = "Invoices and verified receipts";
       recordLabel = "transactions";
     } else if (report === "expenses") {
@@ -396,69 +400,55 @@ export async function GET(request: Request) {
     } else if (report === "customer-balances") {
       const openInvoices = invoiceRecords.filter((invoice) =>
         isActiveInvoice(invoice) &&
+        invoice.status !== "proforma" &&
         currentBalance(invoice) > 0 &&
         invoiceInPeriod(invoice),
       );
       const grouped = new Map<string, {
-        guestNames: Set<string>;
-        phone: string;
-        invoices: string[];
-        oldestIssue: string;
+        customer: string;
+        email: string;
+        invoices: number;
         statuses: Set<string>;
         total: number;
-        proforma: number;
       }>();
       for (const invoice of openInvoices) {
-        const phone = (invoice.guestPhone ?? "").trim();
-        const normalizedPhone = phone.replace(/[^\d+]/g, "");
-        const key = normalizedPhone || `${invoice.guestName}:${invoice.bookingRef}`;
+        const email = (invoice.guestEmail ?? "").trim().toLowerCase();
+        const key = email || `unallocated:${invoice.id}`;
         const existing = grouped.get(key) ?? {
-          guestNames: new Set<string>(),
-          phone,
-          invoices: [],
-          oldestIssue: malawiDatePart(invoice.issuedAt),
+          customer: invoice.guestName,
+          email,
+          invoices: 0,
           statuses: new Set<string>(),
           total: 0,
-          proforma: 0,
         };
-        existing.guestNames.add(invoice.guestName);
-        existing.invoices.push(invoice.invoiceNumber);
-        existing.statuses.add(invoice.status);
+        existing.invoices += 1;
+        existing.statuses.add(invoicePaymentStatus(invoice));
         existing.total += currentBalance(invoice);
-        if (invoice.status === "proforma") existing.proforma += currentBalance(invoice);
-        if (malawiDatePart(invoice.issuedAt) < existing.oldestIssue) existing.oldestIssue = malawiDatePart(invoice.issuedAt);
         grouped.set(key, existing);
       }
       rows = [...grouped.values()]
         .sort((a, b) => b.total - a.total)
         .map((customer) => ({
-          customer: [...customer.guestNames].join(", "),
-          phone: customer.phone || "—",
-          openInvoices: customer.invoices.length,
-          invoiceNumbers: customer.invoices.join(", "),
-          oldestInvoice: customer.oldestIssue,
+          customer: customer.customer,
+          email: customer.email || "Not recorded",
+          openInvoices: customer.invoices,
           invoiceStatus: [...customer.statuses].join(", "),
           balance: money(customer.total),
-          proformaEstimate: money(customer.proforma),
         }));
       columns = [
-        { key: "customer", label: "Customer" },
-        { key: "phone", label: "Phone" },
-        { key: "openInvoices", label: "Open invoices" },
-        { key: "invoiceNumbers", label: "Invoice numbers" },
-        { key: "oldestInvoice", label: "Oldest issue date" },
-        { key: "invoiceStatus", label: "Invoice status" },
-        { key: "balance", label: "Total balance (MWK)" },
-        { key: "proformaEstimate", label: "Pro-forma estimate (MWK)" },
+        { key: "customer", label: "Billed to" },
+        { key: "email", label: "Billing email" },
+        { key: "openInvoices", label: "Unpaid invoices" },
+        { key: "invoiceStatus", label: "Payment status" },
+        { key: "balance", label: "Balance due (MWK)" },
       ];
       summary = [
         { label: "Customers with balances", value: grouped.size },
-        { label: "Open invoice records", value: openInvoices.length },
-        { label: "Total balance on record", value: money(openInvoices.reduce((sum, invoice) => sum + currentBalance(invoice), 0)) },
-        { label: "Pro-forma estimates included", value: money(openInvoices.filter((invoice) => invoice.status === "proforma").reduce((sum, invoice) => sum + currentBalance(invoice), 0)) },
+        { label: "Invoices awaiting payment", value: openInvoices.length },
+        { label: "Total outstanding balance", value: money(openInvoices.reduce((sum, invoice) => sum + currentBalance(invoice), 0)) },
       ];
-      note = "Balances are current invoice balances grouped by guest phone number. The date range filters invoice issue dates. Pro-forma estimates are identified separately and should not be treated as confirmed receivables until issued.";
-      tableTitle = "Current customer balances";
+      note = "Issued, unpaid invoice balances are grouped by billing email. Draft quotations are excluded from receivables; invoices without an email remain separately listed until the billing email is recorded.";
+      tableTitle = "Outstanding customer balances";
       recordLabel = "customers";
     } else if (report === "mra-vat") {
       const periodFrom = from ?? "1970-01-01";

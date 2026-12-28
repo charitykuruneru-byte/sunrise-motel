@@ -41,6 +41,7 @@ import MealAlertSettings from "@/components/admin/meal-alert-settings";
 import DeskConsole from "@/components/desk/desk-console";
 import { AdminReports, type AdminReportType } from "@/components/admin/admin-reports";
 import { QuoteManagement, type QuoteInvoiceFilter, type QuoteStatusFilter } from "@/components/admin/quote-management";
+import { SiteContentEditor } from "@/components/admin/site-content-editor";
 import { formatMalawi, MALAWI_TZ, malawiDatePart } from "@/lib/time";
 import { DESK_TABS, type DeskTab } from "@/lib/desk-navigation";
 import { adminFetch as fetch } from "@/lib/admin-action-client";
@@ -177,7 +178,7 @@ const EVENT_LABEL: Record<string, string> = {
 
 export default function AdminPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<"overview" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "audit" | "staff" | "rooms" | "reports">("overview");
+  const [tab, setTab] = useState<"overview" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "audit" | "staff" | "rooms" | "reports" | "website">("overview");
   const [operationsTab, setOperationsTab] = useState<DeskTab>("today");
   const [activeSubsection, setActiveSubsection] = useState("");
   const [quoteStatusFilter, setQuoteStatusFilter] = useState<QuoteStatusFilter>("all");
@@ -330,7 +331,7 @@ export default function AdminPage() {
       const requestedSection = params.get("section");
       const requestedOperationsTab = params.get("tab");
       const requestedSubsection = params.get("sub");
-      const validSections: AdminSection[] = ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports"];
+      const validSections: AdminSection[] = ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports", "website"];
       if (requestedSection && validSections.includes(requestedSection as AdminSection)) {
         setTab(requestedSection as AdminSection);
         if (requestedSection === "operations") {
@@ -410,7 +411,7 @@ export default function AdminPage() {
   const loadAll = async () => {
     if (!authed) return;
     setBusy(true);
-    if (isRestaurantManager) {
+    if (isManager) {
       setMenuLoading(true);
       setMenuError("");
       void (async () => {
@@ -1185,7 +1186,8 @@ export default function AdminPage() {
   const filteredInvoices = useMemo(() => {
     const search = invoiceQuery.trim().toLowerCase();
     const matches = invoices.filter((invoice) => {
-      if (invoiceStatus !== "all" && invoice.status.toLowerCase() !== invoiceStatus) return false;
+      if (invoiceStatus === "proforma" && !["proforma", "sent"].includes(invoice.status.toLowerCase())) return false;
+      if (!["all", "proforma"].includes(invoiceStatus) && invoice.status.toLowerCase() !== invoiceStatus) return false;
       const issueDate = malawiDatePart(new Date(invoice.issuedAt));
       if (invoiceMonth && !issueDate.startsWith(invoiceMonth)) return false;
       if (invoiceDay && issueDate !== invoiceDay) return false;
@@ -1203,9 +1205,8 @@ export default function AdminPage() {
   const invoiceGuestFolders = useMemo(() => {
     const guests = new Map<string, InvoiceItem[]>();
     for (const invoice of filteredInvoices) {
-      const phoneDigits = (invoice.guestPhone ?? "").replace(/\D/g, "");
       const email = invoice.guestEmail?.trim().toLowerCase() ?? "";
-      const key = phoneDigits ? `phone:${phoneDigits}` : email ? `email:${email}` : `invoice:${invoice.id}`;
+      const key = email ? `email:${email}` : `invoice:${invoice.id}`;
       const existingGuest = guests.get(key);
       if (existingGuest) existingGuest.push(invoice);
       else guests.set(key, [invoice]);
@@ -1376,7 +1377,7 @@ export default function AdminPage() {
   };
   const activeNavigationSection: AdminSection = tab === "operations"
     ? DESK_TAB_SECTION[operationsTab]
-    : ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports"].includes(tab as AdminSection)
+    : ["overview", "bookings", "operations", "invoices", "quotes", "gallery", "posts", "menu", "rooms", "reports", "website"].includes(tab as AdminSection)
       ? (tab as AdminSection)
       : "overview";
 
@@ -1680,20 +1681,23 @@ export default function AdminPage() {
       {tab === "invoices" && (
         <section className="admin-content-section">
           <div className="section-toolbar">
-            <div className="toolbar-info"><h2>Invoices & receipts</h2><p>Guest files are grouped by phone number, using email when a phone is missing, then organized by issue month and day. Search a guest or choose an exact date to find an invoice.</p></div>
+            <div className="toolbar-info"><h2>Invoices & receipts</h2><p>Customer invoices are grouped by billing email, then organized by issue month and day. Search a company or billing email, or choose an exact date.</p></div>
           </div>
           {invoices.length > 0 && (
             <div className="invoice-controls">
               <label className="admin-search">
                 <Search size={16} />
-                <input aria-label="Search invoices" value={invoiceQuery} onChange={(event) => setInvoiceQuery(event.target.value)} placeholder="Guest, phone number, email, invoice or booking reference" />
+                <input aria-label="Search invoices" value={invoiceQuery} onChange={(event) => setInvoiceQuery(event.target.value)} placeholder="Company, billing email, invoice or booking reference" />
                 {invoiceQuery && <button type="button" onClick={() => setInvoiceQuery("")} aria-label="Clear invoice search"><X size={14} /></button>}
               </label>
               <div className="invoice-filter-row">
                 <div className="filter-chips" role="group" aria-label="Filter invoices by status">
-                  {["all", "proforma", "sent", "paid", "cancelled"].map((status) => {
-                    const count = status === "all" ? invoices.length : invoices.filter((invoice) => invoice.status.toLowerCase() === status).length;
-                    return <button key={status} type="button" aria-pressed={invoiceStatus === status} className={invoiceStatus === status ? "active" : ""} onClick={() => selectAdminSubsection("invoices", status)}><span>{status === "all" ? "All" : status}</span><em>{count}</em></button>;
+                  {["all", "proforma", "paid", "cancelled"].map((status) => {
+                    const count = status === "all" ? invoices.length : status === "proforma"
+                      ? invoices.filter((invoice) => ["proforma", "sent"].includes(invoice.status.toLowerCase())).length
+                      : invoices.filter((invoice) => invoice.status.toLowerCase() === status).length;
+                    const label = status === "all" ? "All" : status === "proforma" ? "Awaiting payment" : status === "paid" ? "Paid" : "Cancelled";
+                    return <button key={status} type="button" aria-pressed={invoiceStatus === status} className={invoiceStatus === status ? "active" : ""} onClick={() => selectAdminSubsection("invoices", status)}><span>{label}</span><em>{count}</em></button>;
                   })}
                 </div>
                 <div className="admin-bookings-toolbar-meta">
@@ -1818,7 +1822,7 @@ export default function AdminPage() {
                                         <strong>{money(inv.totalAmount)}</strong>
                                         <small className={inv.balanceDue > 0 ? "due" : "paid"}>{inv.balanceDue > 0 ? `Due ${money(inv.balanceDue)}` : "Paid"}</small>
                                       </div>
-                                      <span className={`status-pill inv-${inv.status}`}>{inv.status}</span>
+                                      <span className={`status-pill inv-${inv.status}`}>{inv.status === "cancelled" ? "Cancelled" : inv.balanceDue <= 0 ? "Paid" : inv.amountPaid > 0 ? "Partially paid" : "Awaiting payment"}</span>
                                       <div className="invoice-issue-date">
                                         <label htmlFor={`invoice-issue-date-${inv.id}`}>Issue date</label>
                                         <input
@@ -1860,7 +1864,9 @@ export default function AdminPage() {
         </section>
       )}
 
-      {tab === "quotes" && isMotelManager && <QuoteManagement statusFilter={quoteStatusFilter} invoiceFilter={quoteInvoiceFilter} />}
+      {tab === "quotes" && isManager && <QuoteManagement statusFilter={quoteStatusFilter} invoiceFilter={quoteInvoiceFilter} />}
+
+      {tab === "website" && isMotelManager && <SiteContentEditor />}
 
       {/* ---------------- GALLERY ---------------- */}
       {tab === "gallery" && (
@@ -1991,12 +1997,12 @@ export default function AdminPage() {
       )}
 
       {/* ---------------- MENU MANAGEMENT ---------------- */}
-      {tab === "menu" && isRestaurantManager && (
+      {tab === "menu" && isManager && (
         <section className="admin-content-section">
           <div className="section-toolbar">
             <div className="toolbar-info">
               <h2>{menuView === "items" ? "Restaurant menu & prices" : "Meal alerts"}</h2>
-              <p>{menuView === "items" ? "Prices are MWK per dish. Changes update the guest menu; front-desk staff can still only mark dishes sold out." : "Choose the guest popup schedule and message for every meal period."}</p>
+              <p>{menuView === "items" ? "Set dish prices, availability, and breakfast/lunch/dinner placement. New corporate quotations use these current prices; existing requests keep their saved estimates." : "Choose the guest popup schedule and message for every meal period."}</p>
             </div>
             <div className="inline-actions">
               <button type="button" className={`admin-btn ${menuView === "items" ? "admin-btn-primary" : "admin-btn-secondary"}`} onClick={() => selectAdminSubsection("menu", "items")}>Menu items</button>
@@ -2066,7 +2072,7 @@ export default function AdminPage() {
             <div className="modal-head">
               <span className="eyebrow"><span className="eyebrow-line" /> RESTAURANT MENU</span>
               <h2 id={menuEditTitleId}>{editingMenuId ? "Edit menu item" : "Add a menu item"}</h2>
-              <p>{editingMenuId ? "Update the dish details, price, photo, and availability. Changes will appear on the guest menu." : "Enter the dish details, price, and photo to add it to the guest menu."}</p>
+              <p>{editingMenuId ? "Update the dish details, price, photo, and meal period. New corporate quotations will use the saved price; existing requests are not repriced." : "Enter the dish details, price, and meal period. The current price will be used in new corporate quotations."}</p>
             </div>
             <form onSubmit={saveMenuItem} className="admin-modal-form">
               <div className="form-grid-2">
@@ -2265,7 +2271,7 @@ export default function AdminPage() {
                   <label><span>Website category</span><select value={imgCategory} onChange={(e) => setImgCategory(e.target.value)}><option>Rooms</option><option>Property</option><option>Dining</option><option>Events</option><option>Work</option></select><small>Helps visitors filter the public gallery.</small></label>
                   <label><span>Gallery position</span><input required type="number" min="0" step="1" value={imgOrder} onChange={(e) => setImgOrder(e.target.value)} /><small>Lower numbers appear earlier on the website.</small></label>
                 </div>
-                <label><span>Guest-facing caption <i>Optional</i></span><textarea maxLength={500} rows={3} value={imgCaption} onChange={(e) => setImgCaption(e.target.value)} placeholder="Add helpful context, such as the room type or a feature guests will notice." /><small>Keep it useful and brief (up to 500 characters).</small></label>
+                <label><span>Photo story for guests <i>Optional</i></span><textarea maxLength={2000} rows={5} value={imgCaption} onChange={(e) => setImgCaption(e.target.value)} placeholder="Tell guests what makes this place special, what they can enjoy here, or a detail they might notice." /><small>Write up to 2,000 characters. This story appears when a guest opens the picture.</small></label>
               </div>
               <div className="gallery-editor-actions">
                 <button type="button" className="admin-btn admin-btn-secondary" onClick={closeImageEditor}>Cancel</button>

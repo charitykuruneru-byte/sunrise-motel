@@ -75,6 +75,7 @@ export async function sendMail(opts: {
   subject: string;
   html: string;
   text?: string;
+  replyTo?: string;
   attachments?: MailAttachment[];
 }) {
   // Credentials come from the environment when they are there, and from the
@@ -104,6 +105,7 @@ export async function sendMail(opts: {
         subject: opts.subject,
         html: opts.html,
         text: opts.text,
+        reply_to: opts.replyTo,
         attachments: opts.attachments?.map((attachment) => ({
           filename: attachment.filename,
           content: attachment.content.toString("base64"),
@@ -143,6 +145,7 @@ export async function sendMail(opts: {
     const info = (await sendWithRetry(transporter, {
       from,
       to: Array.isArray(opts.to) ? opts.to.join(", ") : opts.to,
+      replyTo: opts.replyTo,
       subject: opts.subject,
       html: opts.html,
       text: opts.text,
@@ -215,8 +218,217 @@ async function sendWithRetry(transport: SmtpSender, message: unknown) {
   }
 }
 
-export async function sendInvoiceEmail(to: string, subject: string, html: string, pdf: Uint8Array, filename: string) {
-  return sendMail({ to, subject, html, attachments: [{ filename, content: Buffer.from(pdf), contentType: "application/pdf" }] });
+export async function sendInvoiceEmail(to: string, subject: string, html: string, pdf: Uint8Array, filename: string, text?: string) {
+  return sendMail({ to, subject, html, text, attachments: [{ filename, content: Buffer.from(pdf), contentType: "application/pdf" }] });
+}
+
+type CorporateEmailItem = { description: string; amount: number };
+
+function escapeEmailHtml(value: string) {
+  return value.replace(/[&<>"']/g, (character) => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;",
+  })[character]!);
+}
+
+function corporateEmailMoney(amount: number) {
+  return `MWK ${Math.round(amount).toLocaleString("en-US")}`;
+}
+
+function corporateEmailDate(value: string | Date) {
+  const date = value instanceof Date ? value : new Date(value);
+  return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeZone: "Africa/Blantyre" }).format(date);
+}
+
+function corporateEmailRow(label: string, value: string) {
+  return `<tr><td style="padding:9px 10px;color:#6b6259;border-bottom:1px solid #eee8df">${escapeEmailHtml(label)}</td><td style="padding:9px 10px;color:#25211e;font-weight:700;text-align:right;border-bottom:1px solid #eee8df">${escapeEmailHtml(value)}</td></tr>`;
+}
+
+function corporateEmailShell(title: string, preheader: string, content: string) {
+  return `
+  <div style="margin:0;padding:24px 12px;background:#f4f1ec;font-family:Arial,Helvetica,sans-serif;color:#25211e">
+    <div style="display:none;max-height:0;overflow:hidden;opacity:0">${escapeEmailHtml(preheader)}</div>
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="max-width:640px;margin:0 auto;border-collapse:collapse">
+      <tr><td style="padding:24px 28px;background:#191714;border-radius:14px 14px 0 0">
+        <p style="margin:0;color:#edaa58;font-size:11px;font-weight:700;letter-spacing:2px">SUNRISE MOTEL · AREA 5, LILONGWE</p>
+        <h1 style="margin:12px 0 0;color:#fff;font-family:Georgia,serif;font-size:27px;font-weight:400;line-height:1.2">${escapeEmailHtml(title)}</h1>
+      </td></tr>
+      <tr><td style="padding:26px 28px;background:#fff;border:1px solid #e8e1d8;border-top:0">${content}</td></tr>
+      <tr><td style="padding:18px 28px;background:#faf8f4;border:1px solid #e8e1d8;border-top:0;border-radius:0 0 14px 14px;color:#71685f;font-size:12px;line-height:1.6">
+        <strong style="color:#403a34">Sunrise Motel</strong> · Area 5, Lilongwe<br>
+        Front desk: <a href="tel:+265998688332" style="color:#8e531f;text-decoration:none">+265 998 688 332</a><br>
+        When you are here, you are family.
+      </td></tr>
+    </table>
+  </div>`;
+}
+
+export function corporateQuoteReceivedEmail(opts: {
+  companyName: string;
+  contactName: string;
+  quoteNumber: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  roomsCount: number;
+  guestsCount: number;
+  validUntil: Date;
+  items: CorporateEmailItem[];
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+  taxInclusive: boolean;
+}) {
+  const items = opts.items.map((item) =>
+    `<tr><td style="padding:9px 10px;border-bottom:1px solid #eee8df">${escapeEmailHtml(item.description)}</td><td style="padding:9px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid #eee8df">${corporateEmailMoney(item.amount)}</td></tr>`,
+  ).join("");
+  const title = "We have received your corporate request";
+  const html = corporateEmailShell(title, `Request ${opts.quoteNumber} received. Our team will review it and follow up by email.`, `
+    <p style="margin:0 0 12px;font-size:15px">Dear ${escapeEmailHtml(opts.contactName)},</p>
+    <p style="margin:0 0 18px;color:#5f574f;font-size:14px;line-height:1.65">Thank you for contacting Sunrise Motel on behalf of <strong>${escapeEmailHtml(opts.companyName)}</strong>. Your corporate accommodation request has been received and is now waiting for our team to review.</p>
+    <div style="margin:0 0 22px;padding:14px 16px;border:1px solid #ead8c2;border-radius:10px;background:#fbf6ef">
+      <div style="color:#8e531f;font-size:10px;font-weight:700;letter-spacing:1.5px">REQUEST REFERENCE</div>
+      <div style="margin-top:5px;font-family:Georgia,serif;font-size:21px;font-weight:700">${escapeEmailHtml(opts.quoteNumber)}</div>
+    </div>
+    <h2 style="margin:0 0 8px;font-size:15px">Stay overview</h2>
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px">
+      ${corporateEmailRow("Company", opts.companyName)}
+      ${corporateEmailRow("Stay dates", `${corporateEmailDate(opts.checkIn)} – ${corporateEmailDate(opts.checkOut)}`)}
+      ${corporateEmailRow("Length of stay", `${opts.nights} night${opts.nights === 1 ? "" : "s"}`)}
+      ${corporateEmailRow("Rooms requested", String(opts.roomsCount))}
+      ${corporateEmailRow("Guests", String(opts.guestsCount))}
+      ${corporateEmailRow("Estimate valid until", corporateEmailDate(opts.validUntil))}
+    </table>
+    <h2 style="margin:22px 0 8px;font-size:15px">Requested accommodation and meals</h2>
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px">
+      <thead><tr><th align="left" style="padding:8px 10px;background:#f7f4ef;color:#645b52;font-size:11px">ITEM</th><th align="right" style="padding:8px 10px;background:#f7f4ef;color:#645b52;font-size:11px">ESTIMATE</th></tr></thead>
+      <tbody>${items}</tbody>
+      <tbody>
+        ${corporateEmailRow("Subtotal", corporateEmailMoney(opts.subtotal))}
+        ${corporateEmailRow(opts.taxInclusive ? "VAT included" : "VAT", corporateEmailMoney(opts.taxAmount))}
+        <tr><td style="padding:12px 10px;border-top:2px solid #d8c6ad;font-size:14px;font-weight:700">Estimated total</td><td style="padding:12px 10px;border-top:2px solid #d8c6ad;text-align:right;font-size:15px;font-weight:700;white-space:nowrap">${corporateEmailMoney(opts.totalAmount)}</td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top:22px;padding:15px 16px;border-radius:10px;background:#f6f5f2">
+      <h2 style="margin:0 0 7px;font-size:14px">What happens next</h2>
+      <p style="margin:0;color:#5f574f;font-size:13px;line-height:1.65">A manager will check availability and review your requirements. We will email you with the next steps. This estimate is not a booking: no rooms are held and no payment is due while your request is under review.</p>
+    </div>
+    <p style="margin:20px 0 0;color:#71685f;font-size:12px;line-height:1.6">If any details need correcting, reply to this email or call our front desk and quote <strong>${escapeEmailHtml(opts.quoteNumber)}</strong>.</p>
+  `);
+  const text = [
+    `Dear ${opts.contactName},`,
+    "",
+    `We received the corporate accommodation request for ${opts.companyName}. Reference: ${opts.quoteNumber}.`,
+    `Stay: ${opts.checkIn} to ${opts.checkOut} (${opts.nights} nights). Rooms: ${opts.roomsCount}. Guests: ${opts.guestsCount}.`,
+    `Estimated total: ${corporateEmailMoney(opts.totalAmount)} (subtotal ${corporateEmailMoney(opts.subtotal)}, VAT ${corporateEmailMoney(opts.taxAmount)}).`,
+    `Estimate valid until ${corporateEmailDate(opts.validUntil)}.`,
+    "",
+    "Our team will review availability and your requirements, then email you with next steps. This estimate is not a booking; no rooms are held and no payment is due while your request is under review.",
+    "",
+    "Sunrise Motel, Area 5, Lilongwe · Front desk: +265 998 688 332",
+  ].join("\n");
+  return { html, text };
+}
+
+export function corporateInvoiceEmail(opts: {
+  companyName: string;
+  invoiceNumber: string;
+  quoteNumber: string;
+  checkIn: string;
+  checkOut: string;
+  nights: number;
+  items: CorporateEmailItem[];
+  subtotal: number;
+  taxAmount: number;
+  totalAmount: number;
+  amountPaid: number;
+}) {
+  const balanceDue = Math.max(0, opts.totalAmount - opts.amountPaid);
+  const rows = opts.items.map((item) =>
+    `<tr><td style="padding:9px 10px;border-bottom:1px solid #eee8df">${escapeEmailHtml(item.description)}</td><td style="padding:9px 10px;text-align:right;white-space:nowrap;border-bottom:1px solid #eee8df">${corporateEmailMoney(item.amount)}</td></tr>`,
+  ).join("");
+  const title = "Your corporate invoice is attached";
+  const html = corporateEmailShell(title, `Invoice ${opts.invoiceNumber} for corporate request ${opts.quoteNumber}.`, `
+    <p style="margin:0 0 12px;font-size:15px">Dear ${escapeEmailHtml(opts.companyName)},</p>
+    <p style="margin:0 0 18px;color:#5f574f;font-size:14px;line-height:1.65">Please find your itemized pro-forma invoice attached as a PDF. The details below are for your records.</p>
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px">
+      ${corporateEmailRow("Invoice number", opts.invoiceNumber)}
+      ${corporateEmailRow("Corporate request", opts.quoteNumber)}
+      ${corporateEmailRow("Stay dates", `${corporateEmailDate(opts.checkIn)} – ${corporateEmailDate(opts.checkOut)}`)}
+      ${corporateEmailRow("Length of stay", `${opts.nights} night${opts.nights === 1 ? "" : "s"}`)}
+    </table>
+    <h2 style="margin:22px 0 8px;font-size:15px">Invoice summary</h2>
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px">
+      <thead><tr><th align="left" style="padding:8px 10px;background:#f7f4ef;color:#645b52;font-size:11px">ITEM</th><th align="right" style="padding:8px 10px;background:#f7f4ef;color:#645b52;font-size:11px">AMOUNT</th></tr></thead>
+      <tbody>${rows}</tbody>
+      <tbody>
+        ${corporateEmailRow("Subtotal", corporateEmailMoney(opts.subtotal))}
+        ${corporateEmailRow("VAT", corporateEmailMoney(opts.taxAmount))}
+        ${corporateEmailRow("Paid", corporateEmailMoney(opts.amountPaid))}
+        <tr><td style="padding:12px 10px;border-top:2px solid #d8c6ad;font-size:14px;font-weight:700">Balance due</td><td style="padding:12px 10px;border-top:2px solid #d8c6ad;text-align:right;font-size:15px;font-weight:700;white-space:nowrap">${corporateEmailMoney(balanceDue)}</td></tr>
+      </tbody>
+    </table>
+    <div style="margin-top:22px;padding:15px 16px;border-radius:10px;background:#f6f5f2;color:#5f574f;font-size:13px;line-height:1.65">
+      This is a pro-forma invoice and does not confirm or hold rooms. Sunrise Motel must confirm availability and final booking terms before the stay. Please reply to this email or call the front desk if you need help.
+    </div>
+  `);
+  const text = [
+    `Dear ${opts.companyName},`,
+    "",
+    `Attached is pro-forma invoice ${opts.invoiceNumber} for corporate request ${opts.quoteNumber}.`,
+    `Stay: ${opts.checkIn} to ${opts.checkOut} (${opts.nights} nights).`,
+    `Total: ${corporateEmailMoney(opts.totalAmount)} · Paid: ${corporateEmailMoney(opts.amountPaid)} · Balance due: ${corporateEmailMoney(balanceDue)}.`,
+    "",
+    "This invoice does not confirm or hold rooms. Sunrise Motel must confirm availability and final booking terms before the stay.",
+    "Front desk: +265 998 688 332",
+  ].join("\n");
+  return { html, text };
+}
+
+export function contactInquiryEmail(opts: {
+  reference: string;
+  senderName: string;
+  senderEmail: string;
+  senderPhone: string;
+  enquiryType: "personal" | "company";
+  companyName: string;
+  message: string;
+}) {
+  const senderType = opts.enquiryType === "company" ? "Company enquiry" : "Personal enquiry";
+  const title = "A new website enquiry";
+  const safeMessage = escapeEmailHtml(opts.message).replace(/\r?\n/g, "<br>");
+  const html = corporateEmailShell(title, `${senderType} from ${opts.senderName}.`, `
+    <p style="margin:0 0 18px;color:#5f574f;font-size:14px;line-height:1.65">A visitor sent a message through the Sunrise Motel contact page.</p>
+    <table role="presentation" cellpadding="0" cellspacing="0" width="100%" style="border-collapse:collapse;font-size:13px">
+      <tbody>
+        ${corporateEmailRow("Reference", opts.reference)}
+        ${corporateEmailRow("Enquiry type", senderType)}
+        ${corporateEmailRow("Name", opts.senderName)}
+        ${opts.companyName ? corporateEmailRow("Company", opts.companyName) : ""}
+        ${corporateEmailRow("Email", opts.senderEmail)}
+        ${corporateEmailRow("Phone", opts.senderPhone || "Not provided")}
+      </tbody>
+    </table>
+    <h2 style="margin:22px 0 8px;font-size:15px">Message</h2>
+    <div style="padding:14px 16px;border:1px solid #e8e1d8;border-radius:10px;background:#faf8f4;color:#403a34;font-size:14px;line-height:1.7;overflow-wrap:anywhere">${safeMessage}</div>
+    <p style="margin:18px 0 0;color:#71685f;font-size:12px;line-height:1.6">Reply to this email to respond directly to the visitor.</p>
+  `);
+  const text = [
+    `New website enquiry (${senderType})`,
+    `Reference: ${opts.reference}`,
+    `Name: ${opts.senderName}`,
+    ...(opts.companyName ? [`Company: ${opts.companyName}`] : []),
+    `Email: ${opts.senderEmail}`,
+    `Phone: ${opts.senderPhone || "Not provided"}`,
+    "",
+    opts.message,
+    "",
+    "Reply to this email to respond directly to the visitor.",
+  ].join("\n");
+  return { html, text };
 }
 
 export function guestEmailHtml(opts: {

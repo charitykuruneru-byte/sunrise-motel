@@ -47,6 +47,7 @@ export async function notifyByEmail(input: {
   subject: string;
   html: string;
   text?: string;
+  replyTo?: string;
   template: string;
   guestId?: string | null;
   bookingId?: string | null;
@@ -74,6 +75,7 @@ export async function notifyByEmail(input: {
       subject: input.subject,
       html: input.html,
       text: input.text,
+      replyTo: input.replyTo,
     });
     await logNotification({
       channel: "email",
@@ -100,6 +102,7 @@ export async function notifyByEmail(input: {
       template: input.template,
       recipient: input.to,
       subject: input.subject,
+      body: input.logBody ?? input.text ?? null,
       status: "failed",
       error: message,
       guestId: input.guestId,

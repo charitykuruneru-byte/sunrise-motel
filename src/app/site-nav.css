@@ -2,10 +2,10 @@
    SITE NAVIGATION — three tiers, never one flat row.
    (addendum "navigation & image standards", Part 2)
    Tier 1  utility bar      phone · app download
-   Tier 2  primary nav      Home · Rooms · Dining · Events · Guest Wi-Fi · Gallery
-   Tier 3  action cluster   Check availability (button) · Track a booking (link)
+   Tier 2  primary nav      Home · Rooms · Our Food Menu · Events · Wi-Fi · Explore the Motel · Contact
+   Tier 3  action cluster   Check availability · Book & Stay · Manager portal
    Responsive menu: grouped destinations, booking and guest-service links,
-   staff access, and contact options.
+   and staff access.
    All links are relative — absolute localhost URLs break on every deploy.
    ===================================================================== */
 
@@ -47,6 +47,63 @@
 .nav-utility-section, .nav-staff-section { display: none; }
 .nav-divider, .nav-utility-link, .nav-drawer-contact { display: none; }
 
+.site-nav-dropdown { position: relative; display: flex; align-items: center; }
+.site-nav-dropdown-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.86);
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.site-nav-dropdown-toggle:hover,
+.site-nav-dropdown-toggle:focus-visible { color: #edc889; }
+.site-nav-dropdown-toggle > svg:last-child { transition: transform .18s ease; }
+.site-nav-dropdown.is-open .site-nav-dropdown-toggle > svg:last-child { transform: rotate(180deg); }
+.site-nav-dropdown-panel {
+  position: absolute;
+  z-index: 90;
+  top: 100%;
+  right: 0;
+  display: none;
+  width: 250px;
+  padding: 8px;
+  border: 1px solid #e8e1d8;
+  border-radius: 12px;
+  background: #fffdfa;
+  box-shadow: 0 16px 36px rgba(12, 31, 24, .24);
+}
+.site-nav-dropdown.is-open .site-nav-dropdown-panel { display: grid; }
+@media (hover: hover) and (pointer: fine) {
+  .site-nav-dropdown:hover .site-nav-dropdown-panel { display: grid; }
+}
+.site-nav-dropdown-link {
+  display: flex !important;
+  align-items: center;
+  gap: 9px;
+  min-height: 42px;
+  padding: 8px 10px !important;
+  border-radius: 8px;
+  color: #39332e !important;
+  font-size: 12px !important;
+  font-weight: 650 !important;
+  letter-spacing: 0 !important;
+  text-decoration: none;
+  text-transform: none !important;
+}
+.site-nav-dropdown-link svg { color: #96591e; }
+.site-nav-dropdown-link:hover,
+.site-nav-dropdown-link:focus-visible,
+.site-nav-dropdown-link.is-active { background: #f7efe5; color: #8e531f !important; }
+
 /* ---- Tier 3: the action cluster ---- */
 .header-right-actions { gap: 10px; }
 .btn-check-availability {
@@ -80,6 +137,21 @@
 }
 .header-track-link:hover { color: var(--orange); }
 .header-track-link.is-active { color: #edc889; }
+.header-manager-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 11px;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 999px;
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 11px;
+  font-weight: 700;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.header-manager-link:hover, .header-manager-link.is-active { border-color: #edc889; color: #edc889; }
 
 /* ---- Mobile: sticky bar that carries the primary action everywhere ---- */
 .site-sticky-bar { display: none; }
@@ -138,6 +210,34 @@
   .site-nav-root .site-primary-nav .site-nav-item.is-active::after { display: none; }
   .site-nav-root .site-primary-nav .site-nav-item .nav-item-main { font-size: 13px; letter-spacing: 0; text-transform: none; }
   .site-nav-root .site-primary-nav .site-nav-item .nav-item-sub { display: none; }
+  .site-nav-root .site-nav-dropdown { display: grid; width: 100%; }
+  .site-nav-root .site-nav-dropdown-toggle {
+    justify-content: flex-start;
+    width: 100%;
+    min-height: 48px;
+    padding: 9px 10px;
+    border-radius: 10px;
+    font-size: 13px;
+  }
+  .site-nav-root .site-nav-dropdown-toggle:hover,
+  .site-nav-root .site-nav-dropdown-toggle:focus-visible { background: rgba(255, 255, 255, 0.08); }
+  .site-nav-root .site-nav-dropdown-toggle > svg:last-child { margin-left: auto; }
+  .site-nav-root .site-nav-dropdown-panel,
+  .site-nav-root .site-nav-dropdown.is-open .site-nav-dropdown-panel {
+    position: static;
+    width: 100%;
+    padding: 3px 4px 5px 30px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  .site-nav-root .site-nav-dropdown.is-open .site-nav-dropdown-panel { display: grid; }
+  .site-nav-root .site-nav-dropdown-link { min-height: 42px; color: rgba(255,255,255,.82) !important; }
+  .site-nav-root .site-nav-dropdown-link svg { color: #edc889; }
+  .site-nav-root .site-nav-dropdown-link:hover,
+  .site-nav-root .site-nav-dropdown-link:focus-visible,
+  .site-nav-root .site-nav-dropdown-link.is-active { background: rgba(237, 200, 137, 0.12); color: #fff !important; }
 }
 
 @media (max-width: 1050px) {
@@ -146,7 +246,7 @@
 
 @media (max-width: 900px) {
   .utility-location { display: none; }
-  .btn-check-availability, .header-track-link { display: none; }
+  .btn-check-availability, .header-track-link, .header-manager-link { display: none; }
 
   .site-nav-root .header-nav-menu {
     width: min(480px, calc(100% - 24px));

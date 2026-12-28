@@ -73,7 +73,7 @@ export async function POST(request: Request) {
         category: body.category || "Property",
         imageUrl,
         altText: typeof body.altText === "string" ? body.altText.trim().slice(0, 500) || title : title,
-        caption: typeof body.caption === "string" ? body.caption.trim().slice(0, 500) : "",
+        caption: typeof body.caption === "string" ? body.caption.trim().slice(0, 2000) : "",
         displayOrder: body.displayOrder ?? (currentOrder.value ?? 0) + 1,
       })
       .returning();
@@ -137,8 +137,8 @@ export async function PATCH(request: Request) {
       changes.altText = body.altText.trim();
     }
     if (body.caption !== undefined) {
-      if (typeof body.caption !== "string" || body.caption.length > 500) {
-        return NextResponse.json({ error: "Caption must be 500 characters or fewer." }, { status: 400 });
+      if (typeof body.caption !== "string" || body.caption.length > 2000) {
+        return NextResponse.json({ error: "Photo story must be 2,000 characters or fewer." }, { status: 400 });
       }
       changes.caption = body.caption.trim();
     }

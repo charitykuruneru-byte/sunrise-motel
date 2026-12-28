@@ -4,8 +4,10 @@ import {
   BedDouble,
   BriefcaseBusiness,
   CalendarCheck,
+  ChevronDown,
   Home,
   Layers,
+  Mail,
   MapPin,
   Menu,
   MessageCircle,
@@ -23,6 +25,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { SunriseLogo } from "@/components/sunrise-logo";
 import { MealAlertBell } from "@/components/meal-notifications";
+import { DEFAULT_SITE_CONTENT, type SiteContent } from "@/lib/site-content-defaults";
 
 /**
  * Public navigation separates the motel's main destinations from booking,
@@ -37,15 +40,16 @@ export const WHATSAPP_NUMBER = "265998688332";
 export const whatsappLink = (message: string) => `https://wa.me/${WHATSAPP_NUMBER}?text=${encodeURIComponent(message)}`;
 export const WHATSAPP_DEFAULT = whatsappLink("Hello Sunrise Motel, I would like to make an enquiry.");
 
-type NavItem = { key: string; label: string; href: string; sub?: string; icon: typeof Home };
+type NavItem = { key: string; labelKey: keyof SiteContent; href: string; icon: typeof Home };
 
 const PRIMARY: NavItem[] = [
-  { key: "Home", label: "Home", href: "/", icon: Home },
-  { key: "Stay", label: "Rooms", href: "/stay", sub: "Accommodation & availability", icon: BedDouble },
-  { key: "Dine", label: "Dining", href: "/menu", sub: "Restaurant menu", icon: Utensils },
-  { key: "Unwind", label: "Events", href: "/unwind", sub: "Braai, live events & lounge", icon: Waves },
-  { key: "Connect", label: "Guest Wi-Fi", href: "/connect", sub: "Internet & workspace", icon: Wifi },
-  { key: "Gallery", label: "Gallery", href: "/gallery", icon: Layers },
+  { key: "Home", labelKey: "navHome", href: "/", icon: Home },
+  { key: "Stay", labelKey: "navRooms", href: "/stay", icon: BedDouble },
+  { key: "Dine", labelKey: "navFoodMenu", href: "/menu", icon: Utensils },
+  { key: "Unwind", labelKey: "navEvents", href: "/unwind", icon: Waves },
+  { key: "Connect", labelKey: "navWifi", href: "/connect", icon: Wifi },
+  { key: "Gallery", labelKey: "navExplore", href: "/gallery", icon: Layers },
+  { key: "Contact", labelKey: "navContact", href: "/contact", icon: Mail },
 ];
 
 export default function SiteNav({
@@ -61,6 +65,20 @@ export default function SiteNav({
 }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
+  const [openDropdown, setOpenDropdown] = useState(false);
+  const [copy, setCopy] = useState(DEFAULT_SITE_CONTENT);
+
+  useEffect(() => {
+    let active = true;
+    void fetch("/api/site-content", { cache: "no-store" })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Could not load website navigation labels.");
+        const data = await response.json() as { content?: Partial<SiteContent> };
+        if (active && data.content) setCopy((current) => ({ ...current, ...data.content }));
+      })
+      .catch((error) => console.error("Could not load website navigation labels:", error));
+    return () => { active = false; };
+  }, []);
 
   const resolvedActive = (() => {
     if (active) return active;
@@ -74,16 +92,22 @@ export default function SiteNav({
   })();
 
   const isUtilityActive = (href: string) => pathname === href || Boolean(pathname?.startsWith(`${href}/`));
-  const closeMenu = () => setOpen(false);
+  const closeMenu = () => {
+    setOpen(false);
+    setOpenDropdown(false);
+  };
 
   useEffect(() => {
-    if (!open) return;
+    if (!open && !openDropdown) return;
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key === "Escape") {
+        setOpen(false);
+        setOpenDropdown(false);
+      }
     };
     window.addEventListener("keydown", closeOnEscape);
     return () => window.removeEventListener("keydown", closeOnEscape);
-  }, [open]);
+  }, [open, openDropdown]);
 
   return (
     <div className="site-nav-root">
@@ -128,28 +152,54 @@ export default function SiteNav({
                     onClick={closeMenu}
                   >
                     <span className="nav-item-main">
-                      <Icon size={16} /> {item.label}
+                      <Icon size={16} /> {copy[item.labelKey]}
                     </span>
-                    {item.sub && <small className="nav-item-sub">{item.sub}</small>}
                   </Link>
                 );
               })}
-            </div>
-
-            <div className="nav-utility-section" role="group" aria-label="Booking and guest services">
-              <p className="nav-drawer-section-label">Bookings &amp; guest services</p>
-              <Link href="/track" className={`nav-utility-link ${isUtilityActive("/track") ? "is-active" : ""}`} aria-current={isUtilityActive("/track") ? "page" : undefined} onClick={closeMenu}>
-                <Search size={15} /> Track a booking
-              </Link>
-              <Link href="/quote" className={`nav-utility-link ${isUtilityActive("/quote") ? "is-active" : ""}`} aria-current={isUtilityActive("/quote") ? "page" : undefined} onClick={closeMenu}>
-                <BriefcaseBusiness size={15} /> Group bookings &amp; quotes
-              </Link>
-              <Link href="/app" className={`nav-utility-link ${isUtilityActive("/app") ? "is-active" : ""}`} aria-current={isUtilityActive("/app") ? "page" : undefined} onClick={closeMenu}>
-                <Smartphone size={15} /> Download the app
-              </Link>
-              <Link href="/room" className={`nav-utility-link ${isUtilityActive("/room") ? "is-active" : ""}`} aria-current={isUtilityActive("/room") ? "page" : undefined} onClick={closeMenu}>
-                <BriefcaseBusiness size={15} /> Room service &amp; guest support
-              </Link>
+              <div
+                className={`site-nav-dropdown ${openDropdown ? "is-open" : ""}`}
+                onMouseEnter={() => {
+                  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) setOpenDropdown(true);
+                }}
+                onMouseLeave={() => {
+                  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) setOpenDropdown(false);
+                }}
+                onBlur={(event) => {
+                  const target = event.relatedTarget;
+                  if (!(target instanceof Node) || !event.currentTarget.contains(target)) setOpenDropdown(false);
+                }}
+              >
+                <button
+                  type="button"
+                  className="site-nav-dropdown-toggle"
+                  aria-expanded={openDropdown}
+                  aria-controls="site-booking-menu"
+                  onFocus={() => {
+                    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) setOpenDropdown(true);
+                  }}
+                  onClick={() => {
+                    if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) setOpenDropdown(true);
+                    else setOpenDropdown((current) => !current);
+                  }}
+                >
+                  <CalendarCheck size={16} />
+                  <span>{copy.navBookStay}</span>
+                  <ChevronDown size={14} aria-hidden="true" />
+                </button>
+                <div
+                  className="site-nav-dropdown-panel"
+                  id="site-booking-menu"
+                  role="group"
+                  aria-label="Booking and guest services"
+                >
+                  <Link href={bookingHref} className="site-nav-dropdown-link" onClick={closeMenu}><CalendarCheck size={15} /> Check availability</Link>
+                  <Link href="/track" className={`site-nav-dropdown-link ${isUtilityActive("/track") ? "is-active" : ""}`} aria-current={isUtilityActive("/track") ? "page" : undefined} onClick={closeMenu}><Search size={15} /> Track a booking</Link>
+                  <Link href="/quote" className={`site-nav-dropdown-link ${isUtilityActive("/quote") ? "is-active" : ""}`} aria-current={isUtilityActive("/quote") ? "page" : undefined} onClick={closeMenu}><BriefcaseBusiness size={15} /> Corporate bookings</Link>
+                  <Link href="/app" className={`site-nav-dropdown-link ${isUtilityActive("/app") ? "is-active" : ""}`} aria-current={isUtilityActive("/app") ? "page" : undefined} onClick={closeMenu}><Smartphone size={15} /> Download the app</Link>
+                  <Link href="/room" className={`site-nav-dropdown-link ${isUtilityActive("/room") ? "is-active" : ""}`} aria-current={isUtilityActive("/room") ? "page" : undefined} onClick={closeMenu}><BedDouble size={15} /> Room service &amp; support</Link>
+                </div>
+              </div>
             </div>
 
             <div className="nav-staff-section" role="group" aria-label="Staff access">
@@ -159,15 +209,6 @@ export default function SiteNav({
               </Link>
             </div>
 
-            <div className="nav-drawer-contact" role="group" aria-label="Contact Sunrise Motel">
-              <p className="nav-drawer-section-label">Contact</p>
-              <a href="tel:+265998688332">
-                <Phone size={15} /> Call the front desk
-              </a>
-              <a className="drawer-whatsapp" href={WHATSAPP_DEFAULT} target="_blank" rel="noreferrer">
-                <MessageCircle size={15} /> Chat on WhatsApp
-              </a>
-            </div>
           </nav>
 
           <div className="header-right-actions">
@@ -175,12 +216,9 @@ export default function SiteNav({
             <Link href={bookingHref} className="btn-check-availability" onClick={closeMenu}>
               <CalendarCheck size={15} /> Check availability
             </Link>
-            <Link href="/track" className={`header-track-link ${isUtilityActive("/track") ? "is-active" : ""}`} aria-current={isUtilityActive("/track") ? "page" : undefined} onClick={closeMenu}>
-              <Search size={14} /> Track a booking
+            <Link href="/admin" className={`header-manager-link ${isUtilityActive("/admin") ? "is-active" : ""}`} aria-current={isUtilityActive("/admin") ? "page" : undefined} onClick={closeMenu}>
+              <ShieldCheck size={15} /> Manager portal
             </Link>
-            <a href={WHATSAPP_DEFAULT} target="_blank" rel="noreferrer" className="btn-whatsapp-header">
-              <MessageCircle size={16} /> <span>WhatsApp</span>
-            </a>
             <button
               className="menu-toggle-btn"
               type="button"

@@ -15,6 +15,7 @@ import {
   History,
   Image as ImageIcon,
   LayoutDashboard,
+  PanelsTopLeft,
   Send,
   Utensils,
   Users,
@@ -24,7 +25,7 @@ import { SunriseLogo } from "@/components/sunrise-logo";
 import { AUDIT_FAMILIES } from "@/lib/audit-families";
 import { DESK_TABS, type DeskTab } from "@/lib/desk-navigation";
 
-export type AdminSection = "overview" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "rooms" | "reports";
+export type AdminSection = "overview" | "bookings" | "operations" | "invoices" | "quotes" | "gallery" | "posts" | "menu" | "rooms" | "reports" | "website";
 
 type Counts = Partial<Record<"bookings" | "invoices" | "gallery" | "posts" | "menu" | "rooms" | "users", number>>;
 type SubNavigationItem = { id: string; label: string; deskTab?: DeskTab; adminOnly?: boolean };
@@ -38,12 +39,13 @@ const sections: SectionItem[] = [
   { value: "bookings", label: "Bookings", icon: Calendar, group: "operations", countKey: "bookings" },
   { value: "operations", label: "Operations", icon: LayoutDashboard, group: "operations" },
   { value: "invoices", label: "Invoices", icon: FileText, group: "operations", countKey: "invoices" },
-  { value: "quotes", label: "Group quotes", icon: FileText, group: "operations", motelOnly: true },
+  { value: "quotes", label: "Corporate", icon: FileText, group: "operations", managerOnly: true },
   { value: "reports", label: "Reports", icon: Download, group: "operations", motelOnly: true },
   { value: "gallery", label: "Pictures", icon: ImageIcon, group: "property", countKey: "gallery" },
   { value: "posts", label: "Posts", icon: Flame, group: "property", countKey: "posts" },
   { value: "menu", label: "Menu", icon: Utensils, group: "property", countKey: "menu", managerOnly: true },
   { value: "rooms", label: "Rooms", icon: BedDouble, group: "property", countKey: "rooms", motelOnly: true },
+  { value: "website", label: "Website content", icon: PanelsTopLeft, group: "property", motelOnly: true },
 ];
 
 const management: ManagementItem[] = [
@@ -160,8 +162,7 @@ const sectionSubNavigation: Partial<Record<AdminSection, SubNavigationGroup[]>> 
       label: "Invoice status",
       items: [
         { id: "all", label: "All invoices" },
-        { id: "proforma", label: "Pro-forma" },
-        { id: "sent", label: "Sent" },
+        { id: "proforma", label: "Awaiting payment" },
         { id: "paid", label: "Paid" },
         { id: "cancelled", label: "Cancelled" },
       ],
@@ -183,7 +184,7 @@ const sectionSubNavigation: Partial<Record<AdminSection, SubNavigationGroup[]>> 
       label: "Invoice workflow",
       items: [
         { id: "invoice-needed", label: "Accepted · ready to invoice" },
-        { id: "invoice-issued", label: "Pro-formas issued" },
+        { id: "invoice-issued", label: "Invoices issued" },
       ],
     },
   ],
@@ -297,7 +298,7 @@ export function AdminNavigation({
   const router = useRouter();
   const visibleSections = sections.filter((section) =>
     (!("motelOnly" in section) || isMotelManager) &&
-    (!("managerOnly" in section) || isRestaurantManager),
+    (!("managerOnly" in section) || isMotelManager || isRestaurantManager),
   );
   const visibleManagement = management.filter((item) => !("managerOnly" in item) || canViewUsers);
   const currentManagement = visibleManagement.find((item) => item.href === pathname);

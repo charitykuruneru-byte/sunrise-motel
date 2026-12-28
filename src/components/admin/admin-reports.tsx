@@ -43,7 +43,7 @@ const REPORTS: { id: AdminReportType; label: string; description: string }[] = [
   { id: "overview", label: "Weekly management summary", description: "A daily view of bookings, billed sales, receipts, expenses, cash movement, and staff activity." },
   { id: "bookings", label: "Sales & payments", description: "Invoices, estimates, verified receipts, and current invoice balances." },
   { id: "expenses", label: "Expense ledger", description: "Recorded expenses by the date they were spent, category, method, and payee." },
-  { id: "customer-balances", label: "Customer balances", description: "Current open invoice balances grouped by guest phone number." },
+  { id: "customer-balances", label: "Customer balances", description: "Issued, unpaid invoice balances grouped by billing email." },
   { id: "mra-vat", label: "MRA / VAT working paper", description: "Date-bounded invoiced stays and delivered takeaway sales, itemized VAT, input credits, and recorded payments." },
   { id: "user-activity", label: "User activity", description: "A weekly user summary followed by the detailed audit trail." },
   { id: "night-audit", label: "Night audit", description: "Stored daily occupancy, revenue, expense, and net figures." },

@@ -2,16 +2,51 @@ import { randomUUID } from "node:crypto";
 import { NextResponse } from "next/server";
 import { and, inArray, sql } from "drizzle-orm";
 import { db } from "@/db";
-import { quoteRequestsTable, roomTypeRatesTable, roomTypesTable } from "@/db/schema";
+import { menuItemsTable, quoteRequestsTable, roomTypeRatesTable, roomTypesTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
-import { calculateStayQuote, nightsBetween } from "@/lib/pricing";
+import { calculateStayQuote, nightsBetween, type NightlyLine } from "@/lib/pricing";
+import { calculatePosTax } from "@/lib/pos-tax";
 import { setting } from "@/lib/settings";
 import { malawiDatePart, malawiYear, nowDate } from "@/lib/time";
 import { revalidateLiveContent } from "@/lib/revalidate";
+import { corporateQuoteReceivedEmail } from "@/lib/mail";
+import { notifyByEmail } from "@/lib/notify";
 
 export const dynamic = "force-dynamic";
 
 type QuoteRoomRequest = { roomTypeId: string; quantity: number; guestsPerRoom: number };
+type QuoteMealRequest = { mealPeriod: "breakfast" | "lunch" | "dinner"; menuItemId: string; servingsPerDay: number };
+type QuoteLineItem =
+  | {
+      kind: "room";
+      roomTypeId: string;
+      roomType: string;
+      quantity: number;
+      guestsPerRoom: number;
+      nights: number;
+      nightlySubtotalPerRoom: number;
+      subtotalPerRoom: number;
+      taxPerRoom: number;
+      totalPerRoom: number;
+      subtotal: number;
+      taxAmount: number;
+      total: number;
+      nightlyRates: NightlyLine[];
+    }
+  | {
+      kind: "meal";
+      menuItemId: string;
+      mealPeriod: QuoteMealRequest["mealPeriod"];
+      name: string;
+      quantity: number;
+      servingsPerDay: number;
+      nights: number;
+      unitPrice: number;
+      subtotal: number;
+      taxAmount: number;
+      taxRateBp: number;
+      total: number;
+    };
 
 function isQuoteRoomRequest(value: unknown): value is QuoteRoomRequest {
   if (!value || typeof value !== "object") return false;
@@ -37,6 +72,7 @@ export async function POST(request: Request) {
       checkIn?: string;
       checkOut?: string;
       rooms?: QuoteRoomRequest[];
+      meals?: QuoteMealRequest[];
       notes?: string;
     };
     const companyName = typeof body.companyName === "string" ? body.companyName.trim() : "";
@@ -57,11 +93,11 @@ export async function POST(request: Request) {
     if (contactName.length < 2 || contactName.length > 160) {
       return NextResponse.json({ error: "Enter the contact person's name." }, { status: 400 });
     }
-    if (!contactEmail && !contactPhone) {
-      return NextResponse.json({ error: "Provide an email address or phone number so we can respond." }, { status: 400 });
+    if (companyName.length < 2 || companyName.length > 180) {
+      return NextResponse.json({ error: "Enter the company or organisation that will be billed." }, { status: 400 });
     }
-    if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-      return NextResponse.json({ error: "Enter a valid email address." }, { status: 400 });
+    if (!contactEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
+      return NextResponse.json({ error: "Enter a valid company billing email address." }, { status: 400 });
     }
     if (companyName.length > 180 || contactEmail.length > 180 || contactPhone.length > 40 || notes.length > 2000) {
       return NextResponse.json({ error: "One or more fields exceed the allowed length." }, { status: 400 });
@@ -79,6 +115,21 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Choose at least one room type and enter a valid room and guest count." }, { status: 400 });
     }
     if (guestsCount > 200) return NextResponse.json({ error: "Guest count is above the maximum for an inquiry." }, { status: 400 });
+    const rawMeals: unknown[] = Array.isArray(body.meals) ? body.meals : [];
+    if (rawMeals.length > 3 || rawMeals.some((value) => {
+      if (!value || typeof value !== "object") return true;
+      const meal = value as Record<string, unknown>;
+      return !["breakfast", "lunch", "dinner"].includes(String(meal.mealPeriod)) ||
+        typeof meal.menuItemId !== "string" ||
+        !Number.isSafeInteger(meal.servingsPerDay) ||
+        Number(meal.servingsPerDay) < 1 || Number(meal.servingsPerDay) > 200;
+    })) {
+      return NextResponse.json({ error: "Choose valid meal options and servings per day." }, { status: 400 });
+    }
+    const meals = rawMeals as QuoteMealRequest[];
+    if (new Set(meals.map((meal) => meal.mealPeriod)).size !== meals.length) {
+      return NextResponse.json({ error: "Choose no more than one meal option for each meal period." }, { status: 400 });
+    }
 
     const roomIds = [...new Set(rooms.map((room) => room.roomTypeId))];
     const roomTypes = await db.select().from(roomTypesTable)
@@ -90,7 +141,7 @@ export async function POST(request: Request) {
       .where(and(inArray(roomTypeRatesTable.roomTypeId, roomIds), sql`${roomTypeRatesTable.isActive} = true`));
     const taxInclusive = (await setting("PRICE_TAX_MODE")) !== "exclusive";
 
-    const lineItems = rooms.map((requested) => {
+    const lineItems: QuoteLineItem[] = rooms.map((requested) => {
       const room = roomTypes.find((item) => item.id === requested.roomTypeId);
       if (!room) throw new Error("A requested room type disappeared while calculating the quote.");
       const quote = calculateStayQuote({
@@ -105,6 +156,7 @@ export async function POST(request: Request) {
         throw new Error(`${room.name} requires at least ${quote.minimumNights} night(s).`);
       }
       return {
+        kind: "room" as const,
         roomTypeId: room.id,
         roomType: room.name,
         quantity: Number(requested.quantity),
@@ -120,6 +172,39 @@ export async function POST(request: Request) {
         nightlyRates: quote.nightly,
       };
     });
+    const menuItems = meals.length
+      ? await db.select().from(menuItemsTable).where(inArray(menuItemsTable.id, meals.map((meal) => meal.menuItemId)))
+      : [];
+    if (menuItems.length !== new Set(meals.map((meal) => meal.menuItemId)).size) {
+      return NextResponse.json({ error: "One of the selected meals is no longer available. Refresh and try again." }, { status: 400 });
+    }
+    const mealLines = await Promise.all(meals.map(async (requested) => {
+      const item = menuItems.find((menuItem) => menuItem.id === requested.menuItemId);
+      const breakfastOnly = item?.category.toLowerCase().includes("breakfast") || item?.name.toLowerCase().includes("breakfast");
+      if (!item || !item.isAvailable ||
+          (item.mealPeriod && item.mealPeriod !== requested.mealPeriod) ||
+          (breakfastOnly && requested.mealPeriod !== "breakfast")) {
+        throw new Error(`The selected ${requested.mealPeriod} item is no longer available.`);
+      }
+      const quantity = requested.servingsPerDay * nights;
+      const baseAmount = item.price * quantity;
+      const tax = await calculatePosTax(baseAmount);
+      return {
+        kind: "meal" as const,
+        menuItemId: item.id,
+        mealPeriod: requested.mealPeriod,
+        name: item.name,
+        quantity,
+        servingsPerDay: requested.servingsPerDay,
+        nights,
+        unitPrice: item.price,
+        subtotal: baseAmount,
+        taxAmount: tax.taxAmount,
+        taxRateBp: tax.taxRateBp,
+        total: tax.totalAmount,
+      };
+    }));
+    lineItems.push(...mealLines);
     const subtotal = lineItems.reduce((sum, line) => sum + line.subtotal, 0);
     const taxAmount = lineItems.reduce((sum, line) => sum + line.taxAmount, 0);
     const totalAmount = lineItems.reduce((sum, line) => sum + line.total, 0);
@@ -164,12 +249,47 @@ export async function POST(request: Request) {
       metadata: { roomsCount, guestsCount, totalAmount },
     });
 
-    return NextResponse.json({ quote, estimate: { lineItems, subtotal, taxAmount, totalAmount, taxInclusive }, availabilityNote }, { status: 201 });
+    const email = corporateQuoteReceivedEmail({
+      companyName,
+      contactName,
+      quoteNumber,
+      checkIn,
+      checkOut,
+      nights,
+      roomsCount,
+      guestsCount,
+      validUntil,
+      items: lineItems.map((line) => ({
+        description: line.kind === "room"
+          ? `${line.quantity} × ${line.roomType} room${line.quantity === 1 ? "" : "s"} · ${line.guestsPerRoom} guest${line.guestsPerRoom === 1 ? "" : "s"} per room · ${line.nights} night${line.nights === 1 ? "" : "s"}`
+          : `${line.mealPeriod[0].toUpperCase()}${line.mealPeriod.slice(1)} · ${line.name} · ${line.servingsPerDay} serving${line.servingsPerDay === 1 ? "" : "s"} per day`,
+        amount: line.subtotal,
+      })),
+      subtotal,
+      taxAmount,
+      totalAmount,
+      taxInclusive,
+    });
+    const emailSubject = `Sunrise Motel — corporate request ${quoteNumber} received`;
+    const emailOutcome = await notifyByEmail({
+      to: contactEmail,
+      subject: emailSubject,
+      html: email.html,
+      text: email.text,
+      template: "corporate_quote_received",
+      logBody: `Corporate request ${quoteNumber} receipt email ${companyName ? `for ${companyName}` : ""}.`,
+    });
+    return NextResponse.json({
+      quote,
+      estimate: { lineItems, subtotal, taxAmount, totalAmount, taxInclusive },
+      availabilityNote,
+      confirmationEmailSent: emailOutcome.sent,
+    }, { status: 201 });
   } catch (error) {
-    if (error instanceof Error && /requires at least/.test(error.message)) {
+    if (error instanceof Error && /requires at least|selected .* item is no longer available/.test(error.message)) {
       return NextResponse.json({ error: error.message }, { status: 400 });
     }
-    console.error("Group quote request failed:", error);
+    console.error("Corporate quote request failed:", error);
     return NextResponse.json({ error: "Could not save your quote inquiry. Please try again or contact the motel." }, { status: 500 });
   }
 }

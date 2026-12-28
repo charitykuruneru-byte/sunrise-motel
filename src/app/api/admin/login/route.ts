@@ -93,7 +93,8 @@ export async function POST(request: Request) {
     });
     revalidateLiveContent();
     return res;
-  } catch {
+  } catch (error) {
+    console.error("Manager sign-in failed", error);
     return NextResponse.json({ error: "Login failed. Please try again." }, { status: 500 });
   }
 }

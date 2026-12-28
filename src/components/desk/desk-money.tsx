@@ -177,7 +177,8 @@ export default function DeskMoney({
   const filteredInvoices = useMemo(() => {
     const search = invoiceQuery.trim().toLowerCase();
     return invoices.filter((invoice) => {
-      if (invoiceStatus !== "all" && invoice.status.toLowerCase() !== invoiceStatus) return false;
+      if (invoiceStatus === "proforma" && !["proforma", "sent"].includes(invoice.status.toLowerCase())) return false;
+      if (!["all", "proforma"].includes(invoiceStatus) && invoice.status.toLowerCase() !== invoiceStatus) return false;
       if (!search) return true;
       return [invoice.invoiceNumber, invoice.bookingRef, invoice.guestName, invoice.status]
         .some((value) => value.toLowerCase().includes(search));
@@ -682,10 +683,12 @@ export default function DeskMoney({
         </div>
         <div className="desk-money-filter-row">
           <div className="desk-money-filter-chips" role="group" aria-label="Filter finance invoices by status">
-            {(["all", "proforma", "sent", "paid", "cancelled"] as const).map((status) => (
+            {(["all", "proforma", "paid", "cancelled"] as const).map((status) => (
               <button key={status} type="button" aria-pressed={invoiceStatus === status} onClick={() => setInvoiceStatus(status)}>
-                {status === "all" ? "All invoices" : status}
-                <span>{status === "all" ? invoices.length : invoices.filter((invoice) => invoice.status.toLowerCase() === status).length}</span>
+                {status === "all" ? "All invoices" : status === "proforma" ? "Awaiting payment" : status === "paid" ? "Paid" : "Cancelled"}
+                <span>{status === "all" ? invoices.length : status === "proforma"
+                  ? invoices.filter((invoice) => ["proforma", "sent"].includes(invoice.status.toLowerCase())).length
+                  : invoices.filter((invoice) => invoice.status.toLowerCase() === status).length}</span>
               </button>
             ))}
           </div>
@@ -699,7 +702,7 @@ export default function DeskMoney({
               <div className="desk-money-record-main">
                 <div>
                   <strong>{invoice.invoiceNumber}</strong>
-                  <span className={`desk-money-status desk-money-status--${invoice.status}`}>{invoice.status}</span>
+                  <span className={`desk-money-status desk-money-status--${invoice.status}`}>{invoice.status === "cancelled" ? "Cancelled" : invoice.balanceDue <= 0 ? "Paid" : invoice.amountPaid > 0 ? "Partially paid" : "Awaiting payment"}</span>
                 </div>
                 <p>{invoice.guestName} · {invoice.bookingRef}</p>
                 <small>Created {formatMalawi(invoice.createdAt, { withYear: true })} CAT</small>

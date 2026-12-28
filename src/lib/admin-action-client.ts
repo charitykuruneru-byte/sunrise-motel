@@ -31,6 +31,25 @@ function describeAction(path: string, method: string, body: Record<string, unkno
       confirmLabel: "Create pro-forma invoice",
     };
   }
+  if (path === "/api/admin/quotes" && method === "PATCH" && action === "email_invoice") {
+    const invoiceNumber = typeof body.invoiceNumber === "string" ? ` ${body.invoiceNumber}` : "";
+    const recipient = typeof body.recipientEmail === "string" ? ` to ${body.recipientEmail}` : " to the corporate billing email";
+    return {
+      title: `Email corporate invoice${invoiceNumber}?`,
+      description: `This sends the invoice PDF${recipient} and records the delivery result.`,
+      confirmLabel: "Send invoice",
+      alwaysConfirm: true,
+    };
+  }
+  if (path === "/api/admin/quotes" && method === "PATCH" && action === "record_payment") {
+    const amount = typeof body.amount === "number" ? `MWK ${body.amount.toLocaleString()}` : "this payment";
+    return {
+      title: `Approve and record ${amount}?`,
+      description: "This marks the payment as verified, updates the corporate invoice balance, and adds a permanent payment and audit record. Confirm the funds have been received.",
+      confirmLabel: "Approve payment",
+      alwaysConfirm: true,
+    };
+  }
   if (path === "/api/admin/quotes" && method === "PATCH") {
     const status = typeof body.status === "string" ? body.status.replaceAll("_", " ") : "updated";
     return {
