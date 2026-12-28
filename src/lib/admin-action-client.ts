@@ -57,6 +57,18 @@ function describeAction(path: string, method: string, body: Record<string, unkno
         description: "This adds the person to the register used to attribute family-use food and bar charges.",
         confirmLabel: "Add family member",
       },
+      "deactivate-family-member": {
+        title: "Remove this family member from the active register?",
+        description: "They will no longer be available for new family-use entries. Their past purchases and monthly reports will be retained.",
+        confirmLabel: "Remove from register",
+        alwaysConfirm: true,
+      },
+      "reactivate-family-member": {
+        title: "Restore this family member to the active register?",
+        description: "They will be available for new family-use entries again. Their existing history will remain unchanged.",
+        confirmLabel: "Restore member",
+        alwaysConfirm: true,
+      },
       "close-shift": {
         title: "Close and reconcile this shift?",
         description: "This locks the shift's sales entry, saves counted cash and declared payment/receipt totals, and records the person handing over. Review all figures before continuing.",

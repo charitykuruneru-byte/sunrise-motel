@@ -104,10 +104,14 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const requestedMonth = searchParams.get("month");
+  const familyReportMonth = searchParams.get("familyMonth");
   const requestedDate = searchParams.get("date") ?? malawiDatePart();
   if ((requestedMonth && !isBusinessMonth(requestedMonth)) || (!requestedMonth && !isBusinessDate(requestedDate))) {
     if (requestedMonth) return NextResponse.json({ error: "Choose a valid archive month (YYYY-MM)." }, { status: 400 });
     return NextResponse.json({ error: "Choose a valid business date (YYYY-MM-DD)." }, { status: 400 });
+  }
+  if (familyReportMonth && !isBusinessMonth(familyReportMonth)) {
+    return NextResponse.json({ error: "Choose a valid family report month (YYYY-MM)." }, { status: 400 });
   }
 
   try {
@@ -121,14 +125,36 @@ export async function GET(request: Request) {
         : eq(hospitalityShiftsTable.businessDate, requestedDate))
       .orderBy(asc(hospitalityShiftsTable.businessDate), asc(hospitalityShiftsTable.shiftCode));
     const shiftIds = shifts.map((shift) => shift.id);
-    const creditSales = await db.select().from(hospitalitySalesTable)
-      .where(eq(hospitalitySalesTable.kind, "credit"))
-      .orderBy(desc(hospitalitySalesTable.createdAt))
-      .limit(500);
-    const currentSales = shiftIds.length
-      ? await db.select().from(hospitalitySalesTable).where(inArray(hospitalitySalesTable.shiftId, shiftIds))
-      : [];
-    const saleRows = [...new Map([...currentSales, ...creditSales].map((sale) => [sale.id, sale])).values()];
+    const familyReportStart = familyReportMonth ? `${familyReportMonth}-01` : "";
+    const familyReportEnd = familyReportMonth
+      ? `${familyReportMonth}-${String(new Date(Date.UTC(Number(familyReportMonth.slice(0, 4)), Number(familyReportMonth.slice(5, 7)), 0)).getUTCDate()).padStart(2, "0")}`
+      : "";
+    const [creditSales, currentSales, familyMonthRows] = await Promise.all([
+      db.select().from(hospitalitySalesTable)
+        .where(eq(hospitalitySalesTable.kind, "credit"))
+        .orderBy(desc(hospitalitySalesTable.createdAt))
+        .limit(500),
+      shiftIds.length
+        ? db.select().from(hospitalitySalesTable).where(inArray(hospitalitySalesTable.shiftId, shiftIds))
+        : Promise.resolve([]),
+      familyReportMonth
+        ? db.select({
+          sale: hospitalitySalesTable,
+          businessDate: hospitalityShiftsTable.businessDate,
+          shiftCode: hospitalityShiftsTable.shiftCode,
+        })
+          .from(hospitalitySalesTable)
+          .innerJoin(hospitalityShiftsTable, eq(hospitalitySalesTable.shiftId, hospitalityShiftsTable.id))
+          .where(and(
+            eq(hospitalitySalesTable.kind, "family"),
+            gte(hospitalityShiftsTable.businessDate, familyReportStart),
+            lte(hospitalityShiftsTable.businessDate, familyReportEnd),
+          ))
+          .orderBy(asc(hospitalityShiftsTable.businessDate), asc(hospitalityShiftsTable.shiftCode), asc(hospitalitySalesTable.createdAt))
+        : Promise.resolve([]),
+    ]);
+    const monthlyFamilySales = familyMonthRows.map((row) => row.sale);
+    const saleRows = [...new Map([...currentSales, ...creditSales, ...monthlyFamilySales].map((sale) => [sale.id, sale])).values()];
     const saleIds = saleRows.map((sale) => sale.id);
     const [items, payments, expenses, declarations, summaries, familyMembers] = await Promise.all([
       saleIds.length
@@ -153,7 +179,6 @@ export async function GET(request: Request) {
         ? db.select().from(hospitalityShiftSummariesTable).where(inArray(hospitalityShiftSummariesTable.shiftId, shiftIds))
         : Promise.resolve([]),
       db.select().from(hospitalityFamilyMembersTable)
-        .where(eq(hospitalityFamilyMembersTable.isActive, true))
         .orderBy(asc(hospitalityFamilyMembersTable.name)),
     ]);
 
@@ -299,7 +324,12 @@ export async function GET(request: Request) {
     });
 
     const unpaidSales = creditSales.map(saleSummary).filter((sale) => sale.balanceDue > 0);
-    return NextResponse.json({ date: requestedDate, month: requestedMonth, shifts: responseShifts, familyMembers, unpaidSales, methods: METHODS });
+    const familyReport = familyMonthRows.map((row) => ({
+      ...saleSummary(row.sale),
+      businessDate: row.businessDate,
+      shiftCode: row.shiftCode,
+    }));
+    return NextResponse.json({ date: requestedDate, month: requestedMonth, shifts: responseShifts, familyMembers, unpaidSales, familyReport, familyReportMonth, methods: METHODS });
   } catch (error) {
     console.error("Loading hospitality sales failed", error);
     return NextResponse.json({ error: "Could not load sales and shift records." }, { status: 500 });
@@ -654,6 +684,28 @@ export async function POST(request: Request) {
       }).returning();
       await audit(request, user, "HOSPITALITY_FAMILY_MEMBER_ADDED", "hospitality_family_member", member.id, `${label} added ${name} to the family register.`);
       return NextResponse.json({ success: true, member }, { status: 201 });
+    }
+
+    if (action === "deactivate-family-member" || action === "reactivate-family-member") {
+      if (!isManagerRole(user.role)) return NextResponse.json({ error: "Manager access is required to manage the family register." }, { status: 403 });
+      const familyMemberId = text(body.familyMemberId, 36);
+      if (!familyMemberId) return NextResponse.json({ error: "Choose a registered family member." }, { status: 400 });
+      const isActive = action === "reactivate-family-member";
+      const [member] = await db.update(hospitalityFamilyMembersTable)
+        .set({ isActive })
+        .where(eq(hospitalityFamilyMembersTable.id, familyMemberId))
+        .returning();
+      if (!member) return NextResponse.json({ error: "That family member was not found." }, { status: 404 });
+      const verb = isActive ? "restored to" : "removed from";
+      await audit(
+        request,
+        user,
+        isActive ? "HOSPITALITY_FAMILY_MEMBER_REACTIVATED" : "HOSPITALITY_FAMILY_MEMBER_DEACTIVATED",
+        "hospitality_family_member",
+        member.id,
+        `${label} ${verb} the active family register: ${member.name}. Historical family-use records are retained.`,
+      );
+      return NextResponse.json({ success: true, member });
     }
 
     if (action === "close-shift") {

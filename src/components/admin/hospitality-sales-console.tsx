@@ -115,13 +115,30 @@ type Shift = {
     cashlessEntries: CashlessEntry[];
   };
 };
-type FamilyMember = { id: string; name: string; phone: string | null; note: string | null };
-type Data = { date: string; month?: string | null; shifts: Shift[]; familyMembers: FamilyMember[]; unpaidSales: Sale[] };
+type FamilyMember = { id: string; name: string; phone: string | null; note: string | null; isActive: boolean };
+type FamilyUseRecord = Sale & { businessDate: string; shiftCode: "morning" | "evening" };
+type Data = { date: string; month?: string | null; shifts: Shift[]; familyMembers: FamilyMember[]; unpaidSales: Sale[]; familyReport: FamilyUseRecord[]; familyReportMonth: string | null };
 type ItemDraft = { department: "food" | "bar"; itemName: string; quantity: string; unitPrice: string };
 type PaymentDraft = { department: "food" | "bar"; method: Method; amount: string; methodLabel: string; reference: string };
 
 const money = (value: number) => `MWK ${Math.round(value || 0).toLocaleString("en-US")}`;
 const today = () => malawiDatePart();
+const formatBusinessDate = (value: string) => new Date(`${value}T12:00:00+02:00`).toLocaleDateString("en-GB", {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  timeZone: "Africa/Blantyre",
+});
+const formatBusinessMonth = (value: string) => new Date(`${value}-01T12:00:00+02:00`).toLocaleDateString("en-GB", {
+  month: "long",
+  year: "numeric",
+  timeZone: "Africa/Blantyre",
+});
+const formatBusinessTime = (value: string) => new Date(value).toLocaleTimeString("en-GB", {
+  hour: "2-digit",
+  minute: "2-digit",
+  timeZone: "Africa/Blantyre",
+});
 const emptyItem = (): ItemDraft => ({ department: "food", itemName: "", quantity: "1", unitPrice: "" });
 const emptyPayment = (): PaymentDraft => ({ department: "food", method: "cash", amount: "", methodLabel: "", reference: "" });
 const emptyCashless = (): CashlessDraft => ({ department: "food", method: "airtel_money", amount: "", methodLabel: "" });
@@ -281,8 +298,9 @@ export function HospitalitySalesConsole({
     setError("");
     try {
       const periodQuery = view === "archive"
-        ? `month=${encodeURIComponent(month)}`
-        : `date=${encodeURIComponent(date)}`;
+        ? new URLSearchParams({ month })
+        : new URLSearchParams({ date });
+      if (view === "family") periodQuery.set("familyMonth", month);
       const response = await adminFetch(`/api/admin/hospitality-sales?${periodQuery}`, { cache: "no-store" });
       const result = await response.json() as Data & { error?: string };
       if (!response.ok) throw new Error(result.error ?? "Could not load shift sales.");
@@ -340,6 +358,24 @@ export function HospitalitySalesConsole({
     family: total.family + shift.totals.familyCharges,
     credit: total.credit + shift.totals.creditSales,
   }), { food: 0, bar: 0, receipts: 0, expenses: 0, family: 0, credit: 0 }), [data]);
+
+  const familyMonthlyTotals = useMemo(() => {
+    const totals = new Map<string, { memberId: string; name: string; count: number; amount: number }>();
+    for (const sale of data?.familyReport ?? []) {
+      if (!sale.familyMemberId) continue;
+      const member = data?.familyMembers.find((candidate) => candidate.id === sale.familyMemberId);
+      const current = totals.get(sale.familyMemberId) ?? {
+        memberId: sale.familyMemberId,
+        name: member?.name ?? "Family member",
+        count: 0,
+        amount: 0,
+      };
+      current.count += 1;
+      current.amount += sale.total;
+      totals.set(sale.familyMemberId, current);
+    }
+    return [...totals.values()].sort((a, b) => a.name.localeCompare(b.name));
+  }, [data?.familyMembers, data?.familyReport]);
 
   const perform = async (payload: Record<string, unknown>, successMessage: string) => {
     setBusy(true);
@@ -447,6 +483,16 @@ export function HospitalitySalesConsole({
     event.preventDefault();
     const success = await perform({ action: "add-family-member", ...familyForm }, "Family member added to the register.");
     if (success) setFamilyForm({ name: "", phone: "", note: "" });
+  };
+
+  const updateFamilyMemberStatus = async (member: FamilyMember) => {
+    const action = member.isActive ? "deactivate-family-member" : "reactivate-family-member";
+    await perform(
+      { action, familyMemberId: member.id },
+      member.isActive
+        ? `${member.name} removed from the active register. Past family-use records are retained.`
+        : `${member.name} restored to the active register.`,
+    );
   };
 
   const collectOldBill = async (event: FormEvent, sale: Sale) => {
@@ -638,13 +684,13 @@ export function HospitalitySalesConsole({
     <form className="admin-card" style={{ display: "grid", gap: 14 }} onSubmit={(event) => void recordSale(event)}>
       <div>
         <h2>{fixedFamily ? "Record family use" : "Record an unpaid customer bill"}</h2>
-        <p>{fixedFamily ? "Keep a short item-level record of what a registered family member used." : "Use this only when a customer leaves without paying. Routine paid sales belong in the shift totals above."}</p>
+        <p>{fixedFamily ? "Choose a registered member and list each food or bar item they used. This entry is tied to the selected business date and open shift, then appears in the monthly report." : "Use this only when a customer leaves without paying. Routine paid sales belong in the shift totals above."}</p>
       </div>
       {fixedFamily ? (
         <label>Family member
           <select required value={familyMemberId} onChange={(event) => setFamilyMemberId(event.target.value)}>
             <option value="">Choose a registered family member</option>
-            {(data?.familyMembers ?? []).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
+            {(data?.familyMembers ?? []).filter((member) => member.isActive).map((member) => <option key={member.id} value={member.id}>{member.name}</option>)}
           </select>
         </label>
       ) : (
@@ -795,6 +841,7 @@ export function HospitalitySalesConsole({
       {canManage && (
         <form className="admin-card" style={{ display: "grid", gap: 12 }} onSubmit={(event) => void addFamilyMember(event)}>
           <h2>Register a family member</h2>
+          <p>Keep this record for future family-use entries. Removing someone from the active register will not erase their purchase history.</p>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(190px, 1fr))", gap: 12 }}>
             <label>Name<input required minLength={2} value={familyForm.name} onChange={(event) => setFamilyForm((current) => ({ ...current, name: event.target.value }))} /></label>
             <label>Contact (optional)<input value={familyForm.phone} onChange={(event) => setFamilyForm((current) => ({ ...current, phone: event.target.value }))} /></label>
@@ -805,11 +852,77 @@ export function HospitalitySalesConsole({
       )}
       <section className="admin-card" style={{ display: "grid", gap: 10 }}>
         <h2>Registered family members</h2>
-        {(data?.familyMembers ?? []).length ? <ul>{data?.familyMembers.map((member) => <li key={member.id}>{member.name}{member.phone ? ` · ${member.phone}` : ""}</li>)}</ul> : <p>No family members are registered yet.</p>}
+        <p>Family members stay on the register until a manager removes them. Their past purchases remain available in monthly reports.</p>
+        {(data?.familyMembers ?? []).length ? (
+          <ul className="family-member-list">
+            {data?.familyMembers.map((member) => (
+              <li key={member.id} className={member.isActive ? "" : "is-inactive"}>
+                <div className="family-member-details">
+                  <strong>{member.name}</strong>
+                  <small>{[member.phone, member.note].filter(Boolean).join(" · ") || "No contact details or note"}</small>
+                </div>
+                <div className="family-member-actions">
+                  <span className={`family-member-status ${member.isActive ? "is-active" : "is-inactive"}`}>{member.isActive ? "Active" : "Removed"}</span>
+                  {canManage && (
+                    <button type="button" className="admin-btn" disabled={busy} onClick={() => void updateFamilyMemberStatus(member)}>
+                      {member.isActive ? "Remove from register" : "Restore"}
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : <p>No family members are registered yet.</p>}
       </section>
-      {openShift && canWrite && (data?.familyMembers.length ?? 0) > 0
+      {openShift && canWrite && (data?.familyMembers.some((member) => member.isActive) ?? false)
         ? renderSaleForm(true)
         : <p>Open a shift and register family members before entering family use.</p>}
+      <section className="admin-card" style={{ display: "grid", gap: 12 }}>
+        <div className="family-month-heading">
+          <div>
+            <h2>Monthly family-use report</h2>
+            <p>Itemized food and bar purchases are recorded against the date and shift when they were used.</p>
+          </div>
+          <label>Report month<input type="month" value={month} onChange={(event) => setMonth(event.target.value || today().slice(0, 7))} /></label>
+        </div>
+        {familyMonthlyTotals.length > 0 && (
+          <div>
+            <h3>Totals by family member</h3>
+            <div className="hospitality-ledger-table-wrap">
+              <table className="hospitality-ledger-table">
+                <thead><tr><th>Family member</th><th>Recorded occasions</th><th>Monthly value</th></tr></thead>
+                <tbody>{familyMonthlyTotals.map((row) => (
+                  <tr key={row.memberId}><td>{row.name}</td><td>{row.count}</td><td>{money(row.amount)}</td></tr>
+                ))}</tbody>
+                <tfoot><tr><th colSpan={2}>Family-use total · {formatBusinessMonth(month)}</th><th>{money(familyMonthlyTotals.reduce((sum, row) => sum + row.amount, 0))}</th></tr></tfoot>
+              </table>
+            </div>
+          </div>
+        )}
+        {data?.familyReport.length ? (
+          <div>
+            <h3>Itemized history</h3>
+            <div className="hospitality-ledger-table-wrap">
+              <table className="hospitality-ledger-table">
+                <thead><tr><th>Date</th><th>Shift</th><th>Time</th><th>Family member</th><th>Items used</th><th>Value</th><th>Recorded by</th></tr></thead>
+                <tbody>{data.familyReport.map((sale) => (
+                  <tr key={sale.id}>
+                    <td>{formatBusinessDate(sale.businessDate)}</td>
+                    <td>{sale.shiftCode === "morning" ? "Morning" : "Evening"}</td>
+                    <td>{formatBusinessTime(sale.createdAt)}</td>
+                    <td>{data.familyMembers.find((member) => member.id === sale.familyMemberId)?.name ?? "Family member"}</td>
+                    <td>{sale.items.map((item) => `${item.quantity} × ${item.itemName} · ${money(item.amount)}`).join("; ")}</td>
+                    <td>{money(sale.total)}</td>
+                    <td>{sale.createdByLabel}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+          </div>
+        ) : (
+          <p>No family-use purchases recorded for {formatBusinessMonth(month)}. New purchases will appear here automatically.</p>
+        )}
+      </section>
       {(data?.shifts ?? []).map((shift) => (
         <section className="admin-card" key={shift.id} style={{ display: "grid", gap: 10 }}>
           <h2>{shift.shiftCode === "morning" ? "Morning" : "Evening"} family-use log</h2>
@@ -850,59 +963,140 @@ export function HospitalitySalesConsole({
     </>
   );
 
-  const renderCloseout = () => (
-    <>
-      {canWrite && data && data.shifts.length < 2 && renderOpenShift()}
-      {renderShiftPicker()}
-      {selectedShift ? (
-        <section className="admin-card" style={{ display: "grid", gap: 14 }}>
-          <h2>{selectedShift.shiftCode === "morning" ? "Morning" : "Evening"} shift closeout</h2>
-          {renderTotals(selectedShift)}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
-            <div><strong>Opening cash</strong><p>{money(selectedShift.openingCash)}</p></div>
-            <div><strong>Cash received</strong><p>{money(selectedShift.totals.cashReceived)}</p></div>
-            <div><strong>Cash expenses counted</strong><p>{money(selectedShift.expenses.filter((expense) => ["approved", "emergency"].includes(expense.status) && expense.method === "cash").reduce((sum, expense) => sum + expense.amount, 0))}</p></div>
-            <div><strong>Expected cash at hand</strong><p>{money(selectedShift.totals.expectedCash)}</p></div>
-            <div><strong>Cashless receipts</strong><p>{money(selectedShift.totals.cashlessExpected)}</p></div>
-            <div><strong>Pending expense approvals</strong><p>{money(selectedShift.totals.pendingExpenses)}</p></div>
-            <div><strong>MRA vs cashbook</strong><p>{selectedShift.mraReceiptTotal === null || selectedShift.cashBookReceiptTotal === null ? "Not fully declared" : money(selectedShift.mraReceiptTotal - selectedShift.cashBookReceiptTotal)}</p></div>
-          </div>
-          <section>
-            <h3>Cashless figures entered for this shift</h3>
+  const renderCloseout = () => {
+    if (!selectedShift) {
+      return (
+        <>
+          {canWrite && data && data.shifts.length < 2 && renderOpenShift()}
+          {renderShiftPicker()}
+          <p>Open a shift before preparing a closeout.</p>
+        </>
+      );
+    }
+
+    const countedCash = selectedShift.countedCash;
+    const cashVariance = selectedShift.totals.cashVariance;
+    const cashExpenses = selectedShift.expenses
+      .filter((expense) => ["approved", "emergency"].includes(expense.status) && expense.method === "cash")
+      .reduce((sum, expense) => sum + expense.amount, 0);
+    const cashlessTotal = selectedShift.totals.cashlessEntries.reduce((sum, entry) => sum + entry.amount, 0);
+    const mraDifference = selectedShift.mraReceiptTotal === null || selectedShift.cashBookReceiptTotal === null
+      ? "Not declared"
+      : money(selectedShift.mraReceiptTotal - selectedShift.cashBookReceiptTotal);
+    const varianceLabel = cashVariance === null
+      ? "Pending count"
+      : cashVariance < 0
+        ? `Short ${money(Math.abs(cashVariance))}`
+        : cashVariance > 0
+          ? `Over ${money(cashVariance)}`
+          : "Balanced";
+    const metric = (label: string, value: string, detail: string, tone?: "primary" | "negative" | "warning" | "balanced") => (
+      <article className={`closeout-metric-card${tone ? ` is-${tone}` : ""}`} key={label}>
+        <span>{label}</span>
+        <strong>{value}</strong>
+        <small>{detail}</small>
+      </article>
+    );
+
+    return (
+      <>
+        {canWrite && data && data.shifts.length < 2 && renderOpenShift()}
+        {renderShiftPicker()}
+        <section className="admin-card closeout-card">
+          <header className="closeout-page-heading">
+            <div>
+              <span className="closeout-eyebrow">SHIFT RECONCILIATION</span>
+              <h2>{selectedShift.shiftCode === "morning" ? "Morning" : "Evening"} shift closeout</h2>
+              <p>{selectedShift.status === "open" ? "Review the recorded totals, count the drawer, then complete the receipt checks." : "Review the saved count, receipt checks, and handover details."}</p>
+            </div>
+            <span className={`closeout-status ${selectedShift.status}`}>{selectedShift.status === "open" ? "In progress" : "Closed"}</span>
+          </header>
+
+          <section className="closeout-block">
+            <div className="closeout-block-heading">
+              <h3>Sales totals</h3>
+              <p>Food, bar, and payment totals recorded for this shift.</p>
+            </div>
+            {renderTotals(selectedShift)}
+          </section>
+
+          <section className="closeout-block">
+            <div className="closeout-block-heading">
+              <h3>Cash in the drawer</h3>
+              <p>Expected cash = opening float + cash received − approved cash expenses.</p>
+            </div>
+            <div className="closeout-metric-grid">
+              {metric("Opening cash", money(selectedShift.openingCash), "Float entered when the shift opened")}
+              {metric("Cash received", money(selectedShift.totals.cashReceived), "Cash from this shift's sales")}
+              {metric("Cash expenses", money(cashExpenses), "Approved or emergency expenses paid in cash")}
+              {metric("Expected cash", money(selectedShift.totals.expectedCash), "Calculated amount that should be in the drawer", "primary")}
+              {metric("Counted cash", countedCash === null ? "Not counted" : money(countedCash), "Physical amount entered at close")}
+              {metric("Cash difference", varianceLabel, "Counted cash compared with expected cash", cashVariance === null ? undefined : cashVariance < 0 ? "negative" : cashVariance > 0 ? "warning" : "balanced")}
+            </div>
+          </section>
+
+          <section className="closeout-block">
+            <div className="closeout-block-heading">
+              <h3>Other reconciliation checks</h3>
+              <p>These figures help explain cashless receipts, pending approvals, and receipt-book differences.</p>
+            </div>
+            <div className="closeout-metric-grid">
+              {metric("Cashless receipts", money(selectedShift.totals.cashlessExpected), "Total recorded across payment methods")}
+              {metric("Pending expense approvals", money(selectedShift.totals.pendingExpenses), selectedShift.totals.pendingExpenses > 0 ? "Must be reviewed before this shift can close" : "No pending expenses")}
+              {metric("MRA less cashbook", mraDifference, selectedShift.mraReceiptTotal === null || selectedShift.cashBookReceiptTotal === null ? "Enter both receipt totals below to compare" : "Difference between the two declared totals")}
+            </div>
+          </section>
+
+          <section className="closeout-cashless-panel">
+            <header className="closeout-block-heading">
+              <h3>Cashless receipts by method</h3>
+              <p>Breakdown of cashless amounts saved in the shift totals.</p>
+            </header>
             {selectedShift.totals.cashlessEntries.length ? (
               <div className="hospitality-ledger-table-wrap">
                 <table className="hospitality-ledger-table">
                   <thead><tr><th>Department</th><th>Payment method</th><th>Amount</th></tr></thead>
                   <tbody>{selectedShift.totals.cashlessEntries.map((entry, index) => <tr key={`${entry.department}-${entry.method}-${index}`}><td>{entry.department}</td><td>{entry.method === "other" ? entry.methodLabel : methodLabel(entry.method)}</td><td>{money(entry.amount)}</td></tr>)}</tbody>
-                  <tfoot><tr><th colSpan={2}>Current-sales cashless total</th><th>{money(selectedShift.totals.cashlessEntries.reduce((sum, entry) => sum + entry.amount, 0))}</th></tr></tfoot>
+                  <tfoot><tr><th colSpan={2}>Cashless total</th><th>{money(cashlessTotal)}</th></tr></tfoot>
                 </table>
               </div>
-            ) : <p>No cashless totals saved.</p>}
+            ) : (
+              <div className="closeout-empty-state">
+                <strong>No cashless totals saved for this shift</strong>
+                <p>If there were no cashless payments, no action is needed. Otherwise, enter their payment-method totals under Shift Register before closing.</p>
+              </div>
+            )}
           </section>
+
           {selectedShift.status === "open" && canWrite ? (
-            <form style={{ display: "grid", gap: 12 }} onSubmit={(event) => void closeShift(event)}>
-              <h3>Enter the final counts</h3>
-              <label>Cash counted in drawer (MWK)<input required type="number" min="0" step="1" value={closeForm.countedCash} onChange={(event) => setCloseForm((current) => ({ ...current, countedCash: event.target.value }))} /></label>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12 }}>
+            <form className="closeout-final-form" onSubmit={(event) => void closeShift(event)}>
+              <div className="closeout-block-heading">
+                <h3>Enter final counts and close</h3>
+                <p>Count the cash physically in the drawer. Then enter the MRA and cashbook receipt totals from this shift.</p>
+              </div>
+              <div className="closeout-final-fields">
+                <label>Cash counted in drawer (MWK)<input required type="number" min="0" step="1" value={closeForm.countedCash} onChange={(event) => setCloseForm((current) => ({ ...current, countedCash: event.target.value }))} /></label>
                 <label>MRA receipt total (MWK)<input type="number" min="0" step="1" value={closeForm.mraReceiptTotal} onChange={(event) => setCloseForm((current) => ({ ...current, mraReceiptTotal: event.target.value }))} /></label>
                 <label>Cashbook receipt total (MWK)<input type="number" min="0" step="1" value={closeForm.cashBookReceiptTotal} onChange={(event) => setCloseForm((current) => ({ ...current, cashBookReceiptTotal: event.target.value }))} /></label>
               </div>
               <label>Close notes / handover details<input value={closeForm.note} onChange={(event) => setCloseForm((current) => ({ ...current, note: event.target.value }))} /></label>
-              {!selectedShift.summary && <p role="alert">Save the shift totals before closing this shift.</p>}
-              {selectedShift.totals.pendingExpenses > 0 && <p role="alert">Review or reject the pending expenses before closing this shift.</p>}
-              <button className="admin-btn admin-btn-primary" disabled={busy || selectedShift.totals.pendingExpenses > 0 || !selectedShift.summary} type="submit">Close shift and save reconciliation</button>
+              {!selectedShift.summary && <p className="closeout-validation-message" role="alert">Save the food, bar, cash, and cashless shift totals from Shift Register before closing.</p>}
+              {selectedShift.totals.pendingExpenses > 0 && <p className="closeout-validation-message" role="alert">Review or reject the pending expenses before closing this shift.</p>}
+              <button className="admin-btn admin-btn-primary closeout-submit" disabled={busy || selectedShift.totals.pendingExpenses > 0 || !selectedShift.summary} type="submit">Close shift and save reconciliation</button>
             </form>
           ) : (
-            <div>
-              <p>Counted cash: {selectedShift.countedCash === null ? "Not recorded" : money(selectedShift.countedCash)} · Cash variance: {selectedShift.totals.cashVariance === null ? "—" : money(selectedShift.totals.cashVariance)}</p>
-              <p>MRA receipts: {selectedShift.mraReceiptTotal === null ? "Not recorded" : money(selectedShift.mraReceiptTotal)} · Cashbook receipts: {selectedShift.cashBookReceiptTotal === null ? "Not recorded" : money(selectedShift.cashBookReceiptTotal)}</p>
-              <p>Closed by {selectedShift.closedByLabel ?? "—"} at {selectedShift.closedAt ? new Date(selectedShift.closedAt).toLocaleString("en-GB", { timeZone: "Africa/Blantyre" }) : "—"}</p>
-            </div>
+            <section className="closeout-closed-details">
+              <h3>Saved closeout details</h3>
+              <div><span>MRA receipts</span><strong>{selectedShift.mraReceiptTotal === null ? "Not recorded" : money(selectedShift.mraReceiptTotal)}</strong></div>
+              <div><span>Cashbook receipts</span><strong>{selectedShift.cashBookReceiptTotal === null ? "Not recorded" : money(selectedShift.cashBookReceiptTotal)}</strong></div>
+              <div><span>Closed by</span><strong>{selectedShift.closedByLabel ?? "—"}</strong></div>
+              <div><span>Closed at</span><strong>{selectedShift.closedAt ? new Date(selectedShift.closedAt).toLocaleString("en-GB", { timeZone: "Africa/Blantyre" }) : "—"}</strong></div>
+            </section>
           )}
         </section>
-      ) : <p>Open a shift before preparing a closeout.</p>}
-    </>
-  );
+      </>
+    );
+  };
 
   const renderManualBalancingReport = (shift: Shift) => {
     const report = balancingPdfReport(shift, data?.familyMembers ?? []);
@@ -1300,11 +1494,69 @@ export function HospitalitySalesConsole({
         .hospitality-ledger-table th, .hospitality-ledger-table td { padding: 10px 11px; border-bottom: 1px solid #e9ece5; text-align: left; vertical-align: top; white-space: nowrap; }
         .hospitality-ledger-table th { position: sticky; top: 0; background: #f3f5ef; color: #475044; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; }
         .hospitality-ledger-table tr:last-child td { border-bottom: 0; }
+        .hospitality-ledger-table tfoot th { padding: 10px 11px; border-top: 1px solid #d5d9d1; background: #f3f5ef; text-align: left; }
+        .family-month-heading { display: flex; align-items: end; justify-content: space-between; gap: 14px; flex-wrap: wrap; }
+        .family-month-heading h2, .family-month-heading p { margin: 0; }
+        .family-month-heading p { margin-top: 4px; color: #657064; font-size: 13px; }
+        .family-month-heading label { min-width: 180px; }
+        .hospitality-sales-console .family-member-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+        .hospitality-sales-console .family-member-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid #e1e4dc; border-radius: 9px; background: #fff; }
+        .hospitality-sales-console .family-member-list li.is-inactive { background: #f8f8f6; }
+        .family-member-details { display: grid; gap: 3px; min-width: 0; }
+        .family-member-details small { color: #657064; overflow-wrap: anywhere; }
+        .family-member-actions { display: flex; align-items: center; justify-content: end; gap: 9px; flex-wrap: wrap; }
+        .family-member-status { padding: 3px 8px; border-radius: 20px; font-size: 11px; font-weight: 700; }
+        .family-member-status.is-active { background: #edf6ee; color: #28613a; }
+        .family-member-status.is-inactive { background: #f0efec; color: #66655e; }
+        .closeout-card { gap: 20px !important; }
+        .closeout-page-heading { display: flex; align-items: start; justify-content: space-between; gap: 14px; padding-bottom: 16px; border-bottom: 1px solid #e1e4dc; }
+        .closeout-page-heading h2, .closeout-page-heading p { margin: 0; }
+        .closeout-page-heading h2 { margin-top: 3px; }
+        .closeout-page-heading p { margin-top: 5px; color: #657064; font-size: 13px; }
+        .closeout-eyebrow { color: #82612e; font-size: 10px; font-weight: 800; letter-spacing: .12em; }
+        .closeout-status { flex: 0 0 auto; padding: 5px 10px; border: 1px solid #e3c991; border-radius: 20px; background: #fff7e7; color: #805713; font-size: 11px; font-weight: 750; }
+        .closeout-status.closed { border-color: #b8d7bf; background: #eff8f0; color: #27623b; }
+        .closeout-block { display: grid; gap: 10px; }
+        .closeout-block-heading h3 { margin: 0; color: #373c31; font-size: 15px; }
+        .closeout-block-heading p { margin: 4px 0 0; color: #657064; font-size: 12px; line-height: 1.5; }
+        .closeout-metric-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 185px), 1fr)); gap: 10px; }
+        .closeout-metric-card { display: grid; align-content: start; gap: 5px; min-width: 0; padding: 13px; border: 1px solid #e1e4dc; border-radius: 11px; background: #fff; }
+        .closeout-metric-card > span { color: #62685d; font-size: 11px; font-weight: 700; }
+        .closeout-metric-card > strong { color: #26352b; font-size: 18px; line-height: 1.25; overflow-wrap: anywhere; }
+        .closeout-metric-card > small { color: #73796e; font-size: 10px; line-height: 1.45; }
+        .closeout-metric-card.is-primary { border-color: #d8bd8b; background: #fff8eb; }
+        .closeout-metric-card.is-primary > strong { color: #78501b; }
+        .closeout-metric-card.is-negative { border-color: #e4b7ae; background: #fff3f0; }
+        .closeout-metric-card.is-negative > strong { color: #a13424; }
+        .closeout-metric-card.is-warning { border-color: #e3c991; background: #fff7e7; }
+        .closeout-metric-card.is-warning > strong { color: #805713; }
+        .closeout-metric-card.is-balanced { border-color: #b8d7bf; background: #eff8f0; }
+        .closeout-metric-card.is-balanced > strong { color: #27623b; }
+        .closeout-cashless-panel { display: grid; gap: 10px; padding: 15px; border: 1px solid #e1e4dc; border-radius: 12px; background: #fafbf8; }
+        .closeout-empty-state { display: grid; gap: 4px; padding: 12px 14px; border: 1px dashed #d5d9d1; border-radius: 9px; background: #fff; }
+        .closeout-empty-state strong { color: #41483d; font-size: 12px; }
+        .closeout-empty-state p { margin: 0; color: #657064; font-size: 12px; line-height: 1.5; }
+        .closeout-final-form { display: grid; gap: 13px; padding: 16px; border: 1px solid #dfe3da; border-radius: 12px; background: #f7f8f4; }
+        .closeout-final-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+        .closeout-validation-message { margin: 0; padding: 10px 12px; border: 1px solid #edc17a; border-radius: 8px; background: #fff7e7; color: #76500f; font-size: 12px; }
+        .closeout-submit { justify-self: start; }
+        .closeout-closed-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 9px; padding: 15px; border: 1px solid #dfe3da; border-radius: 12px; background: #f7f8f4; }
+        .closeout-closed-details h3 { grid-column: 1 / -1; margin: 0 0 2px; font-size: 14px; }
+        .closeout-closed-details > div { display: flex; justify-content: space-between; gap: 12px; padding: 9px 10px; border: 1px solid #e1e4dc; border-radius: 8px; background: #fff; font-size: 12px; }
+        .closeout-closed-details > div span { color: #657064; }
+        .closeout-closed-details > div strong { text-align: right; }
         .hospitality-sales-console .admin-success-banner { margin: 0; padding: 11px 14px; border: 1px solid #b9d8bd; border-radius: 9px; background: #eff8ef; color: #24552d; }
         @media (max-width: 720px) {
           .hospitality-ledger-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .hospitality-ledger-form-row > label:nth-child(2) { grid-column: span 2; }
           .hospitality-cashless-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        }
+        @media (max-width: 520px) {
+          .closeout-page-heading { flex-direction: column; }
+          .closeout-metric-grid, .closeout-final-fields { grid-template-columns: 1fr; }
+          .closeout-submit { width: 100%; justify-content: center; }
+          .closeout-closed-details > div { flex-direction: column; gap: 3px; }
+          .closeout-closed-details > div strong { text-align: left; }
         }
         .hospitality-balancing-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px; border: 1px solid #e1e4dc; border-radius: 12px; background: #fff; }
         .hospitality-balancing-toolbar h2, .hospitality-balancing-toolbar p { margin: 0; }
