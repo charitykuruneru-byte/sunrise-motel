@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import GuestApp from "@/components/guest/guest-app";
+import { getAdministratorContactEmail } from "@/lib/admin-contact";
 
 // Live data: never prerendered — see src/lib/revalidate.ts
 export const dynamic = "force-dynamic";
@@ -16,6 +17,7 @@ export const metadata: Metadata = {
  * running bill, ordering, orders, messages, requests and settings live inside
  * `guest-app.tsx`; this route only mounts it.
  */
-export default function GuestAppPage() {
-  return <GuestApp />;
+export default async function GuestAppPage() {
+  const administratorEmail = await getAdministratorContactEmail();
+  return <GuestApp administratorEmail={administratorEmail} />;
 }

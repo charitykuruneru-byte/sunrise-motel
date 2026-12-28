@@ -107,23 +107,26 @@ export async function issueActivationOtp(opts: {
   const downloadUrl = guestAppDownloadUrl(opts.request);
   const safeGuestName = escapeHtml(opts.guestName);
   const firstName = escapeHtml(opts.guestName.split(" ")[0] || "there");
+  const isPasswordReset = purpose === "password_reset";
+  const linkAction = isPasswordReset ? "Reset my password" : "Set my password";
+  const linkValidity = isPasswordReset ? "1 hour" : "7 days";
 
   let emailSent = false;
   let emailReason: string | null = null;
   if (channel === "email") {
     const result = await notifyByEmail({
       to: email,
-      subject: "Sunrise Motel — your verification code",
+      subject: isPasswordReset ? "Sunrise Motel — reset your guest password" : "Sunrise Motel — your verification code",
       html:
         `<p>Hello ${safeGuestName},</p>` +
-        `<p>Your Sunrise Motel verification code is:</p>` +
+        `<p>${isPasswordReset ? "Your password reset verification code is:" : "Your Sunrise Motel verification code is:"}</p>` +
         `<p style="font-size:28px;font-weight:800;letter-spacing:6px">${issued.otp}</p>` +
         `<p>It is valid for ${OTP_TTL_MINUTES} minutes and can be used once.</p>` +
-        `<p>Then set your own password here: <a href="${link}">Set my password</a> — ${firstName}, the link is valid for 7 days and only you can use it.</p>` +
+        `<p>Then ${isPasswordReset ? "choose a new password" : "set your own password"} here: <a href="${link}">${linkAction}</a> — ${firstName}, the link is valid for ${linkValidity} and only you can use it.</p>` +
         `<p><a href="${downloadUrl}">Download the Sunrise Motel guest app</a> for Android.</p>` +
-        `<p>If you did not ask for this, tell the front desk and we will stop it. Nothing about your room, your bill or your meals depends on it.</p>`,
-      text: `Sunrise Motel verification code: ${issued.otp} (valid ${OTP_TTL_MINUTES} minutes). Set your password: ${link}. Download the guest app: ${downloadUrl}`,
-      template: "guest_activation_otp",
+        `<p>If you did not ask for this, tell the front desk. Nothing about your room, your bill or your meals depends on it.</p>`,
+      text: `${isPasswordReset ? "Sunrise Motel password reset code" : "Sunrise Motel verification code"}: ${issued.otp} (valid ${OTP_TTL_MINUTES} minutes). ${linkAction}: ${link} (link valid ${linkValidity}). Download the guest app: ${downloadUrl}`,
+      template: isPasswordReset ? "guest_password_reset" : "guest_activation_otp",
       guestId: opts.guestId,
       // The code travels in the email — never into the log.
       logBody: "Verification code emailed to the guest. The code itself is never stored or logged.",

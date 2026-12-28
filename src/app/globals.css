@@ -730,6 +730,16 @@ input:checked + .toggle-slider:before { transform: translateX(20px); }
 .admin-modal-form label span { display: block; font-size: 11px; font-weight: 700; color: var(--muted); margin-bottom: 4px; }
 .admin-modal-form input, .admin-modal-form select, .admin-modal-form textarea { width: 100%; height: 40px; padding: 0 10px; border: 1px solid var(--line); border-radius: 4px; font-size: 13px; }
 .admin-modal-form textarea { height: auto; padding: 8px 10px; }
+.admin-login-forgot { display: block; margin: -2px 0 12px; text-align: right; color: var(--orange); font-size: 12px; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; }
+.admin-auth-page { min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: #f6f3ee; color: var(--ink); }
+.admin-auth-card { width: min(100%, 460px); padding: clamp(24px, 6vw, 40px); border: 1px solid var(--line); border-radius: 12px; background: #fff; box-shadow: 0 20px 60px rgba(23, 21, 19, .12); }
+.admin-auth-card h1 { margin: 0 0 8px; font-family: Georgia, serif; font-size: clamp(25px, 6vw, 34px); font-weight: 500; }
+.admin-auth-card > p { margin: 0 0 22px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.admin-auth-card .admin-btn { width: 100%; min-height: 44px; justify-content: center; }
+.admin-auth-links { margin-top: 18px; color: var(--muted); font-size: 12px; line-height: 1.7; }
+.admin-auth-links a { color: var(--ink); font-weight: 700; text-decoration: underline; text-underline-offset: 3px; overflow-wrap: anywhere; }
+.admin-auth-notice { margin: 0 0 16px; padding: 11px 12px; border-radius: 6px; background: #eef6ef; color: #245b35; font-size: 13px; line-height: 1.5; }
+.admin-auth-error { margin: 0 0 16px; padding: 11px 12px; border-radius: 6px; background: #fff0ed; color: #9d2b1d; font-size: 13px; line-height: 1.5; }
 .mini-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 
 /* An empty state that says something instead of leaving a blank frame — the same

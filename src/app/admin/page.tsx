@@ -1432,6 +1432,7 @@ export default function AdminPage() {
               <button type="submit" className="admin-btn admin-btn-primary admin-btn-wide" disabled={loginBusy || !password}>
                 {loginBusy ? <><Loader2 size={15} className="spin" /> Checking…</> : <><Key size={15} /> Unlock manager portal</>}
               </button>
+              <a className="admin-login-forgot" href="/admin/forgot-password">Forgot your password?</a>
               <p className="no-account-guarantee"><ShieldCheck size={13} /> Sign in with the email and password you set from your invitation. Session lasts 12 hours on this device.</p>
               <p className="admin-login-dismiss">Not the manager? Close this and carry on reading the site — nothing here opens without the password.</p>
             </form>

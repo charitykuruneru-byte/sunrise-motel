@@ -195,6 +195,7 @@ export const staffTable = pgTable("staff", {
   role: varchar("role", { length: 32 }).notNull().default("staff"),
   passwordHash: text("password_hash").notNull(),
   passwordSalt: text("password_salt").notNull(),
+  sessionVersion: integer("session_version").notNull().default(0),
   isActive: boolean("is_active").notNull().default(true),
   invitedBy: varchar("invited_by", { length: 36 }),
   isDeleted: boolean("is_deleted").notNull().default(false),
@@ -203,6 +204,19 @@ export const staffTable = pgTable("staff", {
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 }, (table) => [
   uniqueIndex("staff_email_identity_unique").on(sql`lower(${table.email})`),
+]);
+
+export const staffPasswordResetTokensTable = pgTable("staff_password_reset_tokens", {
+  id: varchar("id", { length: 36 }).primaryKey(),
+  staffId: varchar("staff_id", { length: 36 }).notNull().references(() => staffTable.id, { onDelete: "cascade" }),
+  tokenHash: varchar("token_hash", { length: 64 }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  consumedAt: timestamp("consumed_at", { withTimezone: true }),
+  requestIp: varchar("request_ip", { length: 64 }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  uniqueIndex("staff_password_reset_tokens_hash_unique").on(table.tokenHash),
+  index("staff_password_reset_tokens_staff_created_idx").on(table.staffId, table.createdAt),
 ]);
 
 export const invitationsTable = pgTable("invitations", {

@@ -9,6 +9,7 @@ import {
   CreditCard,
   Loader2,
   LogOut,
+  Mail,
   MessageSquare,
   MessageCircle,
   Phone,
@@ -131,7 +132,7 @@ const QUICK = [
   { kind: "late_checkout", label: "Late check-out" },
 ];
 
-export default function GuestApp() {
+export default function GuestApp({ administratorEmail }: { administratorEmail: string }) {
   const [loading, setLoading] = useState(true);
   const [home, setHome] = useState<Home | null>(null);
   const [loadError, setLoadError] = useState("");
@@ -143,6 +144,11 @@ export default function GuestApp() {
   const [signInError, setSignInError] = useState("");
   const [authOpen, setAuthOpen] = useState(false);
   const [inviteNotice, setInviteNotice] = useState(false);
+  const [recoveringPassword, setRecoveringPassword] = useState(false);
+  const [resetEmail, setResetEmail] = useState("");
+  const [resetBusy, setResetBusy] = useState(false);
+  const [resetMessage, setResetMessage] = useState("");
+  const [resetError, setResetError] = useState("");
 
   const setTab = (nextTab: Tab) => {
     setTabState(nextTab);
@@ -274,6 +280,27 @@ export default function GuestApp() {
       setSignInError(error instanceof Error ? error.message : "Could not sign in.");
     } finally {
       setBusy(false);
+    }
+  };
+
+  const requestPasswordReset = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setResetBusy(true);
+    setResetError("");
+    setResetMessage("");
+    try {
+      const response = await fetch("/api/guest/password-reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: resetEmail }),
+      });
+      const data = (await response.json()) as { error?: string; message?: string };
+      if (!response.ok) throw new Error(data.error ?? "We could not request a password reset.");
+      setResetMessage(data.message ?? "If that email belongs to a guest account, reset instructions will be sent.");
+    } catch (error) {
+      setResetError(error instanceof Error ? error.message : "We could not request a password reset.");
+    } finally {
+      setResetBusy(false);
     }
   };
 
@@ -412,43 +439,98 @@ export default function GuestApp() {
               </button>
               <div className="modal-sheet-header">
                 <span className="eyebrow"><span className="eyebrow-line" /> WELCOME BACK</span>
-                <h2>Sign in</h2>
-                <p>Use the email and password for your guest account to see your stay, bill and messages from the desk.</p>
+                <h2>{recoveringPassword ? "Reset your password" : "Sign in"}</h2>
+                <p>
+                  {recoveringPassword
+                    ? "Enter the email address on your guest account. We’ll send a secure reset link with a verification code."
+                    : "Use the email and password for your guest account to see your stay, bill and messages from the desk."}
+                </p>
               </div>
 
-              {inviteNotice && (
+              {!recoveringPassword && inviteNotice && (
                 <p className="mt-4 rounded border border-[var(--line)] bg-[var(--ivory)] p-3 text-sm text-[var(--muted)]" role="status">
                   Account creation is by invitation only. Contact the front desk after check-in to request your guest setup email.
                 </p>
               )}
-              <form onSubmit={signIn} className="mt-4 space-y-3">
-                <label className="block text-sm font-semibold">
-                  Email or phone
-                  <input
-                    className="mt-1 w-full rounded border border-[var(--line)] px-3 py-2 font-normal"
-                    value={login}
-                    onChange={(e) => setLogin(e.target.value)}
-                    autoComplete="username"
-                    placeholder="you@example.com"
-                    required
-                  />
-                </label>
-                <label className="block text-sm font-semibold">
-                  Password
-                  <input
-                    className="mt-1 w-full rounded border border-[var(--line)] px-3 py-2 font-normal"
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    autoComplete="current-password"
-                    required
-                  />
-                </label>
-                {signInError && <p className="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-700">{signInError}</p>}
-                <button className="admin-btn admin-btn-primary w-full justify-center" type="submit" disabled={busy}>
-                  {busy ? <Loader2 size={14} className="animate-spin" /> : null} Sign in
-                </button>
-              </form>
+              {recoveringPassword ? (
+                <form onSubmit={requestPasswordReset} className="mt-4 space-y-3">
+                  <label className="block text-sm font-semibold">
+                    Guest account email
+                    <input
+                      className="mt-1 w-full rounded border border-[var(--line)] px-3 py-2 font-normal"
+                      type="email"
+                      autoComplete="email"
+                      value={resetEmail}
+                      onChange={(event) => setResetEmail(event.target.value)}
+                      placeholder="you@example.com"
+                      required
+                    />
+                  </label>
+                  {resetMessage && <p className="rounded border border-emerald-300 bg-emerald-50 p-2 text-sm text-emerald-800" role="status">{resetMessage}</p>}
+                  {resetError && <p className="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-700" role="alert">{resetError}</p>}
+                  <button className="admin-btn admin-btn-primary w-full justify-center" type="submit" disabled={resetBusy}>
+                    {resetBusy ? <Loader2 size={14} className="animate-spin" /> : <Mail size={14} />} Email me a reset link
+                  </button>
+                  <p className="text-xs leading-relaxed text-[var(--muted)]">
+                    Guest accounts are invitation-only. If you need an account or no email arrives, contact the administrator at{" "}
+                    <a className="font-semibold text-[var(--ink)] underline" href={`mailto:${administratorEmail}?subject=${encodeURIComponent("Sunrise Motel guest account access")}`}>
+                      {administratorEmail}
+                    </a>.
+                  </p>
+                  <button
+                    className="w-full py-2 text-sm font-semibold text-[var(--orange-deep)] underline"
+                    type="button"
+                    onClick={() => {
+                      setRecoveringPassword(false);
+                      setResetError("");
+                      setResetMessage("");
+                    }}
+                  >
+                    Back to sign in
+                  </button>
+                </form>
+              ) : (
+                <form onSubmit={signIn} className="mt-4 space-y-3">
+                  <label className="block text-sm font-semibold">
+                    Email or phone
+                    <input
+                      className="mt-1 w-full rounded border border-[var(--line)] px-3 py-2 font-normal"
+                      value={login}
+                      onChange={(e) => setLogin(e.target.value)}
+                      autoComplete="username"
+                      placeholder="you@example.com"
+                      required
+                    />
+                  </label>
+                  <label className="block text-sm font-semibold">
+                    Password
+                    <input
+                      className="mt-1 w-full rounded border border-[var(--line)] px-3 py-2 font-normal"
+                      type="password"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      autoComplete="current-password"
+                      required
+                    />
+                  </label>
+                  {signInError && <p className="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-700">{signInError}</p>}
+                  <button className="admin-btn admin-btn-primary w-full justify-center" type="submit" disabled={busy}>
+                    {busy ? <Loader2 size={14} className="animate-spin" /> : null} Sign in
+                  </button>
+                  <button
+                    className="w-full py-1 text-right text-sm font-semibold text-[var(--orange-deep)] underline"
+                    type="button"
+                    onClick={() => {
+                      setResetEmail(login.includes("@") ? login : "");
+                      setResetError("");
+                      setResetMessage("");
+                      setRecoveringPassword(true);
+                    }}
+                  >
+                    Forgot your password?
+                  </button>
+                </form>
+              )}
             </div>
           </div>
         )}

@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { guestAccountsTable, guestsTable } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
-import { consumeToken, peekToken, setGuestPassword } from "@/lib/guest-auth";
+import { consumeToken, peekToken, revokeAllSessions, setGuestPassword } from "@/lib/guest-auth";
 import { OTP_MAX_ATTEMPTS, OTP_RESEND_SECONDS, OTP_TTL_MINUTES, resendOtp, verifyOtp } from "@/lib/guest-otp";
 import { notifyByEmail } from "@/lib/notify";
 import { guestAppDownloadUrl } from "@/lib/mail";
@@ -170,6 +170,9 @@ export async function POST(request: Request) {
       .update(guestAccountsTable)
       .set({ phoneVerified: Boolean(onRecord && body.phone), updatedAt: new Date() })
       .where(eq(guestAccountsTable.id, account.id));
+    if (consumed.purpose === "password_reset") {
+      await revokeAllSessions(account.id, "password reset");
+    }
     await logAudit({
       action: consumed.purpose === "password_reset" ? "guest.password_reset" : "guest.account_created",
       entity: "guest_account",
@@ -183,18 +186,21 @@ export async function POST(request: Request) {
       metadata: { at: malawiStamp() },
     });
     const downloadUrl = guestAppDownloadUrl(request);
+    const passwordReset = consumed.purpose === "password_reset";
     await notifyByEmail({
       to: account.loginEmail,
-      subject: "Your Sunrise Motel guest app is ready",
-      html:
-        "<p>Your password is set and your account is active.</p>" +
-        "<p>Sign in to see your room number, your room bill, to order food to your room and to message the front desk.</p>" +
-        `<p><a href="${downloadUrl}">Download the Sunrise Motel guest app</a> for Android.</p>` +
-        "<p>You stay signed in on your phone — you will not be asked for this password again unless you sign out yourself.</p>",
-      text:
-        "Your Sunrise Motel guest account is active. Sign in to see your room, bill and to order to your room. " +
-        `Download the guest app: ${downloadUrl}. You stay signed in until you sign out.`,
-      template: "guest_activation_complete",
+      subject: passwordReset ? "Your Sunrise Motel guest password was changed" : "Your Sunrise Motel guest app is ready",
+      html: passwordReset
+        ? "<p>Your Sunrise Motel guest account password was changed. Existing devices were signed out.</p><p>If you did not make this change, contact the front desk immediately.</p>"
+        : "<p>Your password is set and your account is active.</p>" +
+          "<p>Sign in to see your room number, your room bill, to order food to your room and to message the front desk.</p>" +
+          `<p><a href="${downloadUrl}">Download the Sunrise Motel guest app</a> for Android.</p>` +
+          "<p>You stay signed in on your phone — you will not be asked for this password again unless you sign out yourself.</p>",
+      text: passwordReset
+        ? "Your Sunrise Motel guest account password was changed. Existing devices were signed out. If you did not make this change, contact the front desk immediately."
+        : "Your Sunrise Motel guest account is active. Sign in to see your room, bill and to order to your room. " +
+          `Download the guest app: ${downloadUrl}. You stay signed in until you sign out.`,
+      template: passwordReset ? "guest_password_reset_complete" : "guest_activation_complete",
       guestId: account.guestId,
     });
     revalidateLiveContent();

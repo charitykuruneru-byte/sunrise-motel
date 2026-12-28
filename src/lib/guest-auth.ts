@@ -11,7 +11,7 @@
 // 12-hour life — the two systems are deliberately different.
 
 import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import {
   activationTokensTable,
@@ -106,13 +106,19 @@ export async function peekToken(token: string, purpose?: string) {
 
 /** Verify + consume a token in one step (activation / reset links). */
 export async function consumeToken(token: string, purpose?: string) {
-  const row = await peekToken(token, purpose);
-  if (!row) return null;
-  await db
+  const now = new Date();
+  const conditions = [
+    eq(activationTokensTable.tokenHash, hashToken(token)),
+    isNull(activationTokensTable.consumedAt),
+    gt(activationTokensTable.expiresAt, now),
+  ];
+  if (purpose) conditions.push(eq(activationTokensTable.purpose, purpose));
+  const [row] = await db
     .update(activationTokensTable)
-    .set({ consumedAt: new Date() })
-    .where(eq(activationTokensTable.id, row.id));
-  return row;
+    .set({ consumedAt: now })
+    .where(and(...conditions))
+    .returning();
+  return row ?? null;
 }
 
 /** Register a signed-in device so it can be revoked individually or all at once. */

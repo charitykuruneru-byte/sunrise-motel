@@ -198,9 +198,13 @@ export default function ActivatePage() {
 
         {!loading && info?.valid && !done && (
           <>
-            <h1 className="mt-2 text-xl font-bold">Welcome, {info.guestName}</h1>
+            <h1 className="mt-2 text-xl font-bold">
+              {info.purpose === "password_reset" ? "Reset your password" : `Welcome, ${info.guestName}`}
+            </h1>
             <p className="mt-1 text-sm text-[var(--muted)]">
-              {info.alreadyActive
+              {info.purpose === "password_reset"
+                ? "Choose a new password for your guest account. After it is changed, your other signed-in devices will be signed out."
+                : info.alreadyActive
                 ? "Your account already exists — set a new password here and keep everything you had: your stays, your orders and your messages."
                 : "Set a password for the Sunrise guest app. You will then be able to see your room number, follow your room bill, order food to your room and message the front desk."}
             </p>
@@ -231,15 +235,17 @@ export default function ActivatePage() {
                   onChange={(e) => setConfirm(e.target.value)}
                 />
               </label>
-              <label className="block text-sm font-semibold">
-                Phone number used at booking
-                <input
-                  className="mt-1 w-full rounded border border-[var(--line)] px-3 py-2 font-normal"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder={info.loginPhone ?? "+265 …"}
-                />
-              </label>
+              {info.purpose !== "password_reset" && (
+                <label className="block text-sm font-semibold">
+                  Phone number used at booking
+                  <input
+                    className="mt-1 w-full rounded border border-[var(--line)] px-3 py-2 font-normal"
+                    value={phone}
+                    onChange={(e) => setPhone(e.target.value)}
+                    placeholder={info.loginPhone ?? "+265 …"}
+                  />
+                </label>
+              )}
               <label className="block text-sm font-semibold">
                 {info.otpRules?.digits ?? 6}-digit code
                 <input
@@ -284,7 +290,8 @@ export default function ActivatePage() {
               )}
               {error && <p className="rounded border border-red-300 bg-red-50 p-2 text-sm text-red-700">{error}</p>}
               <button className="admin-btn admin-btn-primary w-full justify-center" type="submit" disabled={busy}>
-                {busy ? <Loader2 size={14} className="animate-spin" /> : <Key size={14} />} Set my password
+                {busy ? <Loader2 size={14} className="animate-spin" /> : <Key size={14} />}
+                {info.purpose === "password_reset" ? "Reset my password" : "Set my password"}
               </button>
             </form>
             <p className="mt-3 text-xs text-[var(--muted)]">
@@ -297,11 +304,12 @@ export default function ActivatePage() {
         {done && (
           <div className="mt-3">
             <p className="flex items-center gap-2 text-lg font-bold text-emerald-700">
-              <CheckCircle2 size={20} /> Your account is active
+              <CheckCircle2 size={20} /> {info?.purpose === "password_reset" ? "Your password is updated" : "Your account is active"}
             </p>
             <p className="mt-2 text-sm text-[var(--muted)]">
-              Sign in with your email (or phone number) and the password you just set, then add the app to your home
-              screen for one-tap ordering.
+              {info?.purpose === "password_reset"
+                ? "Sign in with your email and the password you just chose. Your other devices have been signed out."
+                : "Sign in with your email (or phone number) and the password you just set, then add the app to your home screen for one-tap ordering."}
             </p>
             <a className="admin-btn admin-btn-primary mt-4 inline-flex" href="/app">
               Open the guest app

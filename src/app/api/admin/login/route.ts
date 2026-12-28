@@ -76,7 +76,14 @@ export async function POST(request: Request) {
     });
     res.cookies.set(
       "sunrise_session",
-      cookieValue({ id: staff.id, staffCode: staff.staffCode, name: staff.name, email: staff.email, role: staff.role as SessionRole }),
+      cookieValue({
+        id: staff.id,
+        staffCode: staff.staffCode,
+        name: staff.name,
+        email: staff.email,
+        role: staff.role as SessionRole,
+        sessionVersion: staff.sessionVersion,
+      }),
       { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 12, secure: process.env.NODE_ENV === "production" },
     );
     await logAudit({

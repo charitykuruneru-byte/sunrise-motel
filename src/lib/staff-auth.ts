@@ -24,6 +24,7 @@ export type SessionUser = {
   name: string;
   email: string;
   role: SessionRole;
+  sessionVersion?: number;
 };
 
 export function isSuperAdminRole(role: SessionRole | string) {
@@ -114,12 +115,15 @@ function readSignedSession(value: string): SessionUser | null {
   if (!signatureMatches(payload, signature)) return null;
   try {
     const parsed = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as SessionUser;
+    const sessionVersion = parsed?.sessionVersion ?? 0;
     if (
       parsed &&
       ["admin", "super_admin", "motel_manager", "restaurant_manager", "staff", "auditor"].includes(parsed.role) &&
-      parsed.name
+      parsed.name &&
+      Number.isSafeInteger(sessionVersion) &&
+      sessionVersion >= 0
     ) {
-      return parsed;
+      return { ...parsed, sessionVersion };
     }
   } catch {
     // Tampered payload — treat as no session.
@@ -138,7 +142,13 @@ export async function readSession(request: Request): Promise<SessionUser | null>
       .from(staffTable)
       .where(eq(staffTable.id, user.id))
       .limit(1);
-    if (!staff || !staff.isActive || staff.isDeleted || !isManagerRole(staff.role)) return null;
+    if (
+      !staff ||
+      !staff.isActive ||
+      staff.isDeleted ||
+      !isManagerRole(staff.role) ||
+      (user.sessionVersion ?? 0) !== staff.sessionVersion
+    ) return null;
     return {
       id: staff.id,
       staffCode: staff.staffCode,

@@ -109,7 +109,12 @@ export async function POST(request: Request) {
         });
       } else {
         const [existing] = await tx
-          .select({ id: staffTable.id, staffCode: staffTable.staffCode, isDeleted: staffTable.isDeleted })
+          .select({
+            id: staffTable.id,
+            staffCode: staffTable.staffCode,
+            isDeleted: staffTable.isDeleted,
+            sessionVersion: staffTable.sessionVersion,
+          })
           .from(staffTable)
           .where(sql`lower(${staffTable.email}) = ${invitation.email}`)
           .limit(1);
@@ -125,6 +130,7 @@ export async function POST(request: Request) {
             isDeleted: false,
             deletedAt: null,
             invitedBy: invitation.invitedById,
+            sessionVersion: existing.sessionVersion + 1,
           }).where(eq(staffTable.id, existing.id));
         } else {
           const staff = await tx.select({ staffCode: staffTable.staffCode }).from(staffTable);
@@ -212,7 +218,13 @@ export async function POST(request: Request) {
     });
     if (!guest) {
       const [createdStaff] = await db
-        .select({ staffCode: staffTable.staffCode, name: staffTable.name, email: staffTable.email, role: staffTable.role })
+        .select({
+          staffCode: staffTable.staffCode,
+          name: staffTable.name,
+          email: staffTable.email,
+          role: staffTable.role,
+          sessionVersion: staffTable.sessionVersion,
+        })
         .from(staffTable)
         .where(eq(staffTable.id, accountId))
         .limit(1);
@@ -225,6 +237,7 @@ export async function POST(request: Request) {
             name: createdStaff.name,
             email: createdStaff.email,
             role: createdStaff.role as SessionRole,
+            sessionVersion: createdStaff.sessionVersion,
           }),
           { httpOnly: true, sameSite: "lax", path: "/", maxAge: 60 * 60 * 12, secure: process.env.NODE_ENV === "production" },
         );
