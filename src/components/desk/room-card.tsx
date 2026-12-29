@@ -52,9 +52,9 @@ export function printRoomCard(card: RoomAccessCard) {
   const html = `<!doctype html>
 <html><head><meta charset="utf-8" /><title>Room ${escapeHtml(card.roomNumber)} access card</title>
 <style>
-  @page { margin: 12mm; }
+  @page { size: A4 portrait; margin: 12mm; }
   body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: #171513; }
-  .card { border: 2px solid #171513; border-radius: 10px; padding: 16px 18px; max-width: 420px; }
+  .card { border: 2px solid #171513; border-radius: 10px; padding: 16px 18px; max-width: 420px; break-inside: avoid; page-break-inside: avoid; }
   .hotel { font-size: 11px; letter-spacing: 0.22em; font-weight: 700; color: #c95612; }
   .room { font-size: 40px; font-weight: 800; line-height: 1.05; margin-top: 4px; }
   .guest { font-size: 13px; margin-top: 2px; }

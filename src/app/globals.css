@@ -790,10 +790,18 @@ html[data-admin-contrast="high"] :is(.admin-portal, .admin-page-frame, .desk-con
   .modal-dialog { padding: 18px 14px; }
 }
 
+@page {
+  size: A4 portrait;
+  margin: 12mm;
+}
+
 @media print {
-  body * { visibility: hidden; }
-  #printable-invoice, #printable-invoice * { visibility: visible; }
-  #printable-invoice { position: absolute; left: 0; top: 0; width: 100%; }
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+  }
 }
 
 /* Front-desk workspaces use a brighter, higher-contrast operations theme. */

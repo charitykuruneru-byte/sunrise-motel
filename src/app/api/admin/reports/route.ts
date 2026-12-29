@@ -945,7 +945,7 @@ export async function GET(request: Request) {
         thead{display:table-header-group}
         .table-section{break-inside:auto}
         th,td{padding:5px 6px}
-        .report-footer{position:fixed;bottom:-7mm;left:0;right:0;margin:0}
+        .report-footer{position:static;margin-top:8mm;break-inside:avoid}
       }
       @media screen and (max-width:700px){
         body{margin:14px auto;padding:0 14px}

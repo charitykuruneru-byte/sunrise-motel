@@ -196,7 +196,6 @@ export async function createBalancingReportPdf(report: BalancingPdfReport) {
   row("MRA receipt total", report.mraReceiptTotal === null ? "Not entered" : money(report.mraReceiptTotal));
   row("Cashbook receipt total", report.cashBookReceiptTotal === null ? "Not entered" : money(report.cashBookReceiptTotal));
   row("MRA less cashbook", report.mraReceiptTotal === null || report.cashBookReceiptTotal === null ? "Not available" : money(report.mraReceiptTotal - report.cashBookReceiptTotal));
-  ensureSpace(22);
   page.drawText("System-generated from the Sunrise Motel shift totals and exception records.", { x: margin, y: margin - 2, size: 8, font: regular, color: rgb(0.42, 0.44, 0.4) });
   return document.save();
 }

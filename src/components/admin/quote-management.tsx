@@ -617,12 +617,37 @@ export function QuoteManagement({ statusFilter = "all", invoiceFilter = "all" }:
         @media (max-width: 760px) { .quote-management-filter-state { display: none; } }
         @media (max-width: 520px) { .quote-management-controls, .quote-management-invoice, .quote-payment-heading, .quote-payment-ledger > div { align-items: stretch; flex-direction: column; } .quote-payment-ledger > div > span:last-child { text-align: left; } .quote-management-result-count { align-self: flex-end; } .quote-management-summary, .quote-payment-fields { grid-template-columns: 1fr; } }
         @media print {
-          body * { visibility: hidden !important; }
-          .quote-print, .quote-print * { visibility: visible !important; }
-          .quote-print { display: block !important; position: absolute; inset: 0; padding: 30px; color: #171513; background: white; font: 12px Arial, sans-serif; }
-          .quote-print h1 { font: 24px Georgia, serif; }
-          .quote-print table { width: 100%; border-collapse: collapse; margin: 20px 0; }
-          .quote-print th, .quote-print td { padding: 9px; border: 1px solid #ccc; text-align: left; }
+          @page { size: A4 portrait; margin: 12mm; }
+          :global(body:has(.quote-print)) { margin: 0 !important; padding: 0 !important; }
+          :global(body:has(.quote-print) *) { display: none !important; }
+          :global(body:has(.quote-print) *:has(.quote-print)) {
+            display: block !important;
+            position: static !important;
+            width: auto !important;
+            height: auto !important;
+            min-height: 0 !important;
+            max-height: none !important;
+            overflow: visible !important;
+          }
+          :global(body:has(.quote-print) .quote-print),
+          :global(body:has(.quote-print) .quote-print *) { display: revert !important; }
+          .quote-print {
+            display: block !important;
+            position: static !important;
+            width: auto !important;
+            height: auto !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            color: #171513;
+            background: white;
+            font: 10px/1.4 Arial, sans-serif;
+          }
+          .quote-print h1 { margin: 0 0 12px; font: 22px/1.2 Georgia, serif; }
+          .quote-print p { margin: 7px 0; break-inside: avoid; page-break-inside: avoid; }
+          .quote-print table { width: 100%; border-collapse: collapse; margin: 12px 0; }
+          .quote-print thead { display: table-header-group; }
+          .quote-print tr { break-inside: avoid; page-break-inside: avoid; }
+          .quote-print th, .quote-print td { padding: 6px; border: 1px solid #ccc; text-align: left; }
         }
       `}</style>
     </section>
