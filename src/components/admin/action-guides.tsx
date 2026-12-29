@@ -12,7 +12,7 @@ import {
   Settings2,
   X,
 } from "lucide-react";
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 type ActionGuideConfig = {
   title: string;
@@ -58,6 +58,8 @@ const DEFAULT_PREFERENCES: Preferences = {
 const PREFERENCES_PREFIX = "sunrise-admin-preferences:";
 const CONTROL_SELECTOR = "button, a, [role='button'], [role='tab'], [role='menuitem'], input:not([type='hidden']), select, textarea, summary";
 const CLICK_CONTROL_SELECTOR = "button, a, [role='button'], [role='tab']";
+const SURFACE_SELECTOR = "article, section, figure, [role='tabpanel'], [role='img'], [role='meter'], [role='progressbar'], tr";
+const GUIDE_TARGET_SELECTOR = `${CONTROL_SELECTOR}, ${SURFACE_SELECTOR}, [data-guide-description], [tabindex]:not([tabindex='-1'])`;
 let activeRequester: ((config: ActionGuideConfig) => Promise<boolean>) | null = null;
 
 function preferenceStorageKey(userId: string) {
@@ -115,16 +117,27 @@ function controlContext(element: HTMLElement) {
 }
 
 function describeControl(element: HTMLElement): GuideContent | null {
-  const label = controlLabel(element);
+  const surfaceHeading = element.matches(SURFACE_SELECTOR)
+    ? element.querySelector<HTMLElement>("h1, h2, h3, h4, th, [data-guide-title]")?.textContent?.trim().replace(/\s+/g, " ")
+    : "";
+  const label = element.dataset.guideTitle?.trim() ||
+    (element.matches(SURFACE_SELECTOR) ? element.getAttribute("aria-label") || element.title || surfaceHeading || controlLabel(element) : controlLabel(element)) ||
+    "";
   if (!label) return null;
   const explicit = element.dataset.guideDescription?.trim();
   if (explicit) {
-    return { title: element.dataset.guideTitle?.trim() || label, description: explicit };
+    return { title: label, description: explicit };
   }
 
   const context = controlContext(element);
-  const inContext = context ? ` in ${context}` : "";
+  const inContext = context && context !== label ? ` in ${context}` : "";
   const lower = label.toLowerCase();
+  if (element.matches(SURFACE_SELECTOR)) {
+    return {
+      title: label,
+      description: `This area shows ${label}${inContext}. Review its contents for the related records, totals, or details; hovering does not change saved information.`,
+    };
+  }
   if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
     const action = element instanceof HTMLSelectElement ? "Choose" : "Enter";
     return {
@@ -147,10 +160,10 @@ function describeControl(element: HTMLElement): GuideContent | null {
   if (/\b(download|export|print)\b/.test(lower)) {
     return { title: label, description: `Creates a copy or report from the current information${inContext}. It does not change saved records.` };
   }
-  if (/\b(save|create|add|update|delete|remove|approve|reject|submit|send|record|publish|invite|confirm|refund|collect)\b/.test(lower)) {
+  if (isWriteControl(element)) {
     return {
       title: label,
-      description: `This action may update system records${inContext}. A confirmation explains the specific changes before a saved action is submitted.`,
+      description: `This action may change saved system records${inContext}. Continue to run the action, or go back to leave the current information unchanged.`,
     };
   }
   if (/\b(close|cancel|back)\b/.test(lower)) {
@@ -175,11 +188,20 @@ function isVisibleControl(element: HTMLElement) {
     element.getClientRects().length > 0;
 }
 
+function findGuideTarget(element: Element) {
+  return element.closest<HTMLElement>(GUIDE_TARGET_SELECTOR);
+}
+
 function tooltipPosition(element: HTMLElement) {
   const rect = element.getBoundingClientRect();
-  const left = Math.max(12, Math.min(rect.left, window.innerWidth - 332));
-  const preferredTop = rect.bottom + 10;
-  const top = preferredTop + 112 < window.innerHeight ? preferredTop : Math.max(12, rect.top - 120);
+  const margin = 12;
+  const width = Math.min(320, Math.max(0, window.innerWidth - margin * 2));
+  const left = Math.max(margin, Math.min(rect.left, window.innerWidth - width - margin));
+  const estimatedHeight = Math.min(200, Math.max(0, window.innerHeight - margin * 2));
+  const below = rect.bottom + 10;
+  const top = below + estimatedHeight <= window.innerHeight - margin
+    ? below
+    : Math.max(margin, rect.top - estimatedHeight - 10);
   return { left, top };
 }
 
@@ -234,6 +256,7 @@ export function AdminActionGuideProvider({ children }: { children: ReactNode }) 
   const preferencesRef = useRef(preferences);
   const replayingClick = useRef<HTMLElement | null>(null);
   const tooltipTarget = useRef<HTMLElement | null>(null);
+  const tooltipRef = useRef<HTMLElement | null>(null);
   const tourPreviousFocus = useRef<HTMLElement | null>(null);
 
   const clearTooltip = () => {
@@ -268,6 +291,41 @@ export function AdminActionGuideProvider({ children }: { children: ReactNode }) 
   useEffect(() => () => {
     if (tooltipTarget.current) removeTooltipDescription(tooltipTarget.current);
   }, []);
+
+  useLayoutEffect(() => {
+    if (!tooltipTarget.current) return;
+    const updatePosition = () => {
+      const target = tooltipTarget.current;
+      const tooltip = tooltipRef.current;
+      if (!target?.isConnected || !tooltip) return;
+      const targetRect = target.getBoundingClientRect();
+      const tooltipRect = tooltip.getBoundingClientRect();
+      const margin = 12;
+      const gap = 10;
+      const left = Math.max(
+        margin,
+        Math.min(targetRect.left, window.innerWidth - tooltipRect.width - margin),
+      );
+      const below = targetRect.bottom + gap;
+      const preferredTop = below + tooltipRect.height <= window.innerHeight - margin
+        ? below
+        : targetRect.top - tooltipRect.height - gap;
+      const top = Math.max(
+        margin,
+        Math.min(preferredTop, window.innerHeight - tooltipRect.height - margin),
+      );
+      setHoverGuide((current) => current && (current.left !== left || current.top !== top)
+        ? { ...current, left, top }
+        : current);
+    };
+    updatePosition();
+    window.addEventListener("resize", updatePosition);
+    window.addEventListener("scroll", updatePosition, true);
+    return () => {
+      window.removeEventListener("resize", updatePosition);
+      window.removeEventListener("scroll", updatePosition, true);
+    };
+  }, [hoverGuide]);
 
   useEffect(() => {
     let cancelled = false;
@@ -340,20 +398,20 @@ export function AdminActionGuideProvider({ children }: { children: ReactNode }) 
   useEffect(() => {
     const onPointerOver = (event: PointerEvent) => {
       if (!preferencesRef.current.explanations || !(event.target instanceof Element)) return;
-      const control = event.target.closest<HTMLElement>(CONTROL_SELECTOR);
+      const control = findGuideTarget(event.target);
       if (!control || !isVisibleControl(control)) return;
       const content = describeControl(control);
       if (!content) return;
       showTooltip(control, content);
     };
     const onPointerOut = (event: PointerEvent) => {
-      const oldTarget = event.target instanceof Element ? event.target.closest<HTMLElement>(CONTROL_SELECTOR) : null;
+      const oldTarget = event.target instanceof Element ? findGuideTarget(event.target) : null;
       if (oldTarget && event.relatedTarget instanceof Node && oldTarget.contains(event.relatedTarget)) return;
       clearTooltip();
     };
     const onFocusIn = (event: FocusEvent) => {
       if (!preferencesRef.current.explanations || !(event.target instanceof Element)) return;
-      const control = event.target.closest<HTMLElement>(CONTROL_SELECTOR);
+      const control = findGuideTarget(event.target);
       if (!control || !isVisibleControl(control)) return;
       const content = describeControl(control);
       if (!content) return;
@@ -381,7 +439,7 @@ export function AdminActionGuideProvider({ children }: { children: ReactNode }) 
         replayingClick.current = null;
         return;
       }
-      if (!event.isTrusted || isWriteControl(control)) return;
+      if (!event.isTrusted) return;
       const content = describeControl(control);
       if (!content) return;
       event.preventDefault();
@@ -483,8 +541,9 @@ export function AdminActionGuideProvider({ children }: { children: ReactNode }) 
 
       {hoverGuide && preferences.explanations && (
         <aside
+          ref={tooltipRef}
           id="admin-control-help-tooltip"
-          className="pointer-events-none fixed z-[1050] w-[min(20rem,calc(100vw-1.5rem))] rounded-xl border border-[#d9c8b4] bg-white p-3 text-[#241c16] shadow-xl"
+          className="pointer-events-none fixed z-[1050] max-h-[calc(100dvh-1.5rem)] w-[min(20rem,calc(100vw-1.5rem))] overflow-y-auto rounded-xl border border-[#d9c8b4] bg-white p-3 text-[#241c16] shadow-xl"
           style={{ left: hoverGuide.left, top: hoverGuide.top }}
           role="tooltip"
         >

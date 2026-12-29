@@ -700,6 +700,7 @@ export const hospitalityShiftsTable = pgTable("hospitality_shifts", {
   openedAt: timestamp("opened_at", { withTimezone: true }).defaultNow().notNull(),
   openedById: varchar("opened_by_id", { length: 36 }),
   openedByLabel: varchar("opened_by_label", { length: 160 }).notNull(),
+  dutyStaffLabel: varchar("duty_staff_label", { length: 160 }),
   closedAt: timestamp("closed_at", { withTimezone: true }),
   closedById: varchar("closed_by_id", { length: 36 }),
   closedByLabel: varchar("closed_by_label", { length: 160 }),
@@ -813,7 +814,7 @@ export const hospitalityShiftDeclarationsTable = pgTable("hospitality_shift_decl
 ]);
 
 export type HospitalityCashlessEntry = {
-  department: "food" | "bar";
+  department: "food" | "bar" | "accommodation";
   method: string;
   methodLabel: string | null;
   amount: number;

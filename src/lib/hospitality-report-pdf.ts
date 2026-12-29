@@ -6,12 +6,14 @@ export type BalancingPdfReport = {
   status: string;
   openedBy: string;
   closedBy: string;
+  dutyStaffLabel: string;
   foodSales: number;
   barSales: number;
   foodCash: number;
   barCash: number;
   cashlessTotal: number;
   cashlessEntries: { department: string; method: string; amount: number }[];
+  accommodationReceived: number;
   grossSales: number;
   receipts: number;
   oldBalanceCollected: number;
@@ -140,6 +142,7 @@ export async function createBalancingReportPdf(report: BalancingPdfReport) {
   section("Shift record");
   row("Opened by", report.openedBy);
   row("Closed by", report.closedBy);
+  row("Staff on duty", report.dutyStaffLabel || "Not recorded");
 
   section("Sales and receipts");
   row("Food sales", money(report.foodSales));
@@ -148,6 +151,7 @@ export async function createBalancingReportPdf(report: BalancingPdfReport) {
   row("Food cash", money(report.foodCash));
   row("Bar cash", money(report.barCash));
   row("Cashless receipts", money(report.cashlessTotal));
+  row("Accommodation receipts (excluded from Food/Bar sales)", money(report.accommodationReceived));
   row("All receipts in this shift", money(report.receipts));
   row("Previous customer balances collected", money(report.oldBalanceCollected));
   row("Family use (recorded, not collected)", money(report.familyCharges));

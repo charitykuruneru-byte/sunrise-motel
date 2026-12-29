@@ -14,7 +14,7 @@ import {
 } from "@/db/schema";
 import { clientIp, logAudit } from "@/lib/audit";
 import { isManagerRole, readSession } from "@/lib/staff-auth";
-import { closeoutVariance, expectedCashAtClose, outstandingBalance } from "@/lib/hospitality-ledger";
+import { closeoutVariance, expectedCashAtClose, hospitalityBarSalesTotal, outstandingBalance } from "@/lib/hospitality-ledger";
 import { malawiDatePart } from "@/lib/time";
 
 export const dynamic = "force-dynamic";
@@ -231,6 +231,8 @@ export async function GET(request: Request) {
         const sale = saleRowsById.get(payment.saleId);
         return sale?.kind === "credit" && sale.shiftId !== shift.id;
       });
+      const oldBalancePaymentIds = new Set(oldBalancePayments.map((payment) => payment.id));
+      const currentCreditSales = shiftSales.map(saleSummary).filter((sale) => sale.kind === "credit");
       const totalByMethod = new Map<string, number>();
       const addTender = (method: string, value: number) => totalByMethod.set(method, (totalByMethod.get(method) ?? 0) + value);
       if (summary) {
@@ -242,26 +244,44 @@ export async function GET(request: Request) {
       }
       const foodSales = summary?.foodSales ?? shiftSales.reduce((sum, sale) => sum + (itemsBySale.get(sale.id) ?? [])
         .filter((item) => item.department === "food").reduce((itemsSum, item) => itemsSum + item.amount, 0), 0);
-      const barSales = summary?.barSales ?? shiftSales.reduce((sum, sale) => sum + (itemsBySale.get(sale.id) ?? [])
+      const legacyBarSales = summary?.barSales ?? shiftSales.reduce((sum, sale) => sum + (itemsBySale.get(sale.id) ?? [])
         .filter((item) => item.department === "bar").reduce((itemsSum, item) => itemsSum + item.amount, 0), 0);
-      const currentGross = summary ? summary.foodSales + summary.barSales : shiftSales.reduce((sum, sale) => sum + (totalBySale.get(sale.id) ?? 0), 0);
+      const currentGross = summary ? summary.foodSales + legacyBarSales : shiftSales.reduce((sum, sale) => sum + (totalBySale.get(sale.id) ?? 0), 0);
       const familyCharges = shiftSales.filter((sale) => sale.kind === "family")
         .reduce((sum, sale) => sum + (totalBySale.get(sale.id) ?? 0), 0);
       const creditSalesTotal = shiftSales.filter((sale) => sale.kind === "credit")
         .reduce((sum, sale) => sum + (totalBySale.get(sale.id) ?? 0), 0);
       const approvedExpenses = shiftExpenses.filter((expense) => expense.status === "approved" || expense.status === "emergency");
       const totalExpenses = approvedExpenses.reduce((sum, expense) => sum + expense.amount, 0);
+      const barExpenses = approvedExpenses.filter((expense) => expense.department === "bar")
+        .reduce((sum, expense) => sum + expense.amount, 0);
+      const unpaidBarTotal = currentCreditSales.reduce((sum, sale) => sum + sale.balanceByDepartment.bar, 0);
+      const summaryCashlessByDepartment = summary?.cashlessEntries.reduce((totals, entry) => {
+        totals[entry.department] += entry.amount;
+        return totals;
+      }, { food: 0, bar: 0, accommodation: 0 }) ?? { food: 0, bar: 0, accommodation: 0 };
+      const barSales = summary
+        ? hospitalityBarSalesTotal(
+          summary.barCash,
+          summary.cashlessEntries
+            .filter((entry) => entry.department === "bar" && entry.method !== CASH_METHOD)
+            .reduce((sum, entry) => sum + entry.amount, 0),
+          barExpenses,
+          unpaidBarTotal,
+        )
+        : shiftSales.reduce((sum, sale) => sum + (itemsBySale.get(sale.id) ?? [])
+          .filter((item) => item.department === "bar").reduce((itemsSum, item) => itemsSum + item.amount, 0), 0);
       const cashExpenses = approvedExpenses.filter((expense) => expense.method === CASH_METHOD)
         .reduce((sum, expense) => sum + expense.amount, 0);
       const cashReceived = totalByMethod.get(CASH_METHOD) ?? 0;
       const expectedCash = expectedCashAtClose(shift.openingCash, cashReceived, cashExpenses);
       const declarationsByMethod = Object.fromEntries(shiftDeclarations.map((entry) => [entry.method, entry.declaredAmount]));
       const foodCash = summary
-        ? summary.foodCash + oldBalancePayments.filter((payment) => payment.method === CASH_METHOD && payment.department === "food").reduce((sum, payment) => sum + payment.amount, 0)
-        : shiftPayments.filter((payment) => payment.method === CASH_METHOD && payment.department === "food").reduce((sum, payment) => sum + payment.amount, 0);
+        ? summary.foodCash
+        : shiftPayments.filter((payment) => !oldBalancePaymentIds.has(payment.id) && payment.method === CASH_METHOD && payment.department === "food").reduce((sum, payment) => sum + payment.amount, 0);
       const barCash = summary
-        ? summary.barCash + oldBalancePayments.filter((payment) => payment.method === CASH_METHOD && payment.department === "bar").reduce((sum, payment) => sum + payment.amount, 0)
-        : shiftPayments.filter((payment) => payment.method === CASH_METHOD && payment.department === "bar").reduce((sum, payment) => sum + payment.amount, 0);
+        ? summary.barCash
+        : shiftPayments.filter((payment) => !oldBalancePaymentIds.has(payment.id) && payment.method === CASH_METHOD && payment.department === "bar").reduce((sum, payment) => sum + payment.amount, 0);
       const foodCashExpenses = approvedExpenses.filter((expense) => expense.method === CASH_METHOD && expense.department === "food")
         .reduce((sum, expense) => sum + expense.amount, 0);
       const barCashExpenses = approvedExpenses.filter((expense) => expense.method === CASH_METHOD && expense.department === "bar")
@@ -275,17 +295,17 @@ export async function GET(request: Request) {
         .reduce((sum, entry) => sum + entry.declaredAmount, 0);
       const cashlessExpected = [...totalByMethod.entries()].filter(([method]) => method !== CASH_METHOD)
         .reduce((sum, [, total]) => sum + total, 0);
-      const oldBalanceCollected = summary ? oldBalancePayments.reduce((sum, payment) => sum + payment.amount, 0) : 0;
-      const summaryCashlessByDepartment = summary?.cashlessEntries.reduce((totals, entry) => {
-        totals[entry.department] += entry.amount;
-        return totals;
-      }, { food: 0, bar: 0 }) ?? { food: 0, bar: 0 };
+      const oldBalanceCollected = oldBalancePayments.reduce((sum, payment) => sum + payment.amount, 0);
       const foodCashless = summary
-        ? summaryCashlessByDepartment.food + oldBalancePayments.filter((payment) => payment.method !== CASH_METHOD && payment.department === "food").reduce((sum, payment) => sum + payment.amount, 0)
-        : shiftPayments.filter((payment) => payment.method !== CASH_METHOD && payment.department === "food").reduce((sum, payment) => sum + payment.amount, 0);
+        ? summaryCashlessByDepartment.food
+        : shiftPayments.filter((payment) => !oldBalancePaymentIds.has(payment.id) && payment.method !== CASH_METHOD && payment.department === "food").reduce((sum, payment) => sum + payment.amount, 0);
       const barCashless = summary
-        ? summaryCashlessByDepartment.bar + oldBalancePayments.filter((payment) => payment.method !== CASH_METHOD && payment.department === "bar").reduce((sum, payment) => sum + payment.amount, 0)
-        : shiftPayments.filter((payment) => payment.method !== CASH_METHOD && payment.department === "bar").reduce((sum, payment) => sum + payment.amount, 0);
+        ? summaryCashlessByDepartment.bar
+        : shiftPayments.filter((payment) => !oldBalancePaymentIds.has(payment.id) && payment.method !== CASH_METHOD && payment.department === "bar").reduce((sum, payment) => sum + payment.amount, 0);
+      const accommodationReceived = summaryCashlessByDepartment.accommodation;
+      const currentCashlessSales = summary
+        ? summary.cashlessEntries.filter((entry) => entry.method !== CASH_METHOD).reduce((sum, entry) => sum + entry.amount, 0)
+        : shiftPayments.filter((payment) => !oldBalancePaymentIds.has(payment.id) && payment.method !== CASH_METHOD).reduce((sum, payment) => sum + payment.amount, 0);
 
       return {
         ...shift,
@@ -297,7 +317,7 @@ export async function GET(request: Request) {
         totals: {
           foodSales,
           barSales,
-          grossSales: currentGross,
+          grossSales: summary ? summary.foodSales + barSales : currentGross,
           creditSales: creditSalesTotal,
           familyCharges,
           receipts: cashReceived + cashlessExpected,
@@ -307,6 +327,8 @@ export async function GET(request: Request) {
           barCash,
           foodCashless,
           barCashless,
+          currentCashlessSales,
+          accommodationReceived,
           cashSalesReceiptTotal: summary?.cashSalesReceiptTotal ?? null,
           cashSalesReceiptVariance: summary ? summary.cashSalesReceiptTotal - (summary.foodCash + summary.barCash) : null,
           cashlessExpected,
@@ -346,20 +368,42 @@ export async function POST(request: Request) {
     const action = text(body.action, 32);
     const label = actorLabel(user);
 
+    if (action === "save-shift-duty-staff") {
+      const shiftId = text(body.shiftId, 36);
+      const dutyStaffLabel = text(body.dutyStaffLabel, 160) || null;
+      const [shift] = await db.update(hospitalityShiftsTable).set({
+        dutyStaffLabel,
+        updatedAt: new Date(),
+      }).where(and(eq(hospitalityShiftsTable.id, shiftId), eq(hospitalityShiftsTable.status, "open"))).returning();
+      if (!shift) throw new Error("SHIFT_NOT_OPEN");
+      await audit(request, user, "HOSPITALITY_SHIFT_DUTY_STAFF_SAVED", "hospitality_shift", shiftId, `${label} saved the staff-on-duty name for the ${shift.shiftCode} shift.`, {
+        dutyStaffLabel,
+      });
+      return NextResponse.json({ success: true, shift });
+    }
+
     if (action === "record-shift-summary") {
       const shiftId = text(body.shiftId, 36);
       const foodSales = amount(body.foodSales, true);
-      const barSales = amount(body.barSales, true);
       const foodCash = amount(body.foodCash, true);
-      const barCash = amount(body.barCash, true);
+      const legacyBarCash = amount(body.barCash, true);
+      const hasCashAtHandTotal = Object.hasOwn(body, "cashAtHandTotal");
+      const requestedCashAtHandTotal = hasCashAtHandTotal ? amount(body.cashAtHandTotal, true) : null;
       const cashSalesReceiptTotal = amount(body.cashSalesReceiptTotal, true);
-      if ([foodSales, barSales, foodCash, barCash, cashSalesReceiptTotal].some((value) => value === null)) {
-        return NextResponse.json({ error: "Enter whole non-negative amounts for all food, bar and cash totals." }, { status: 400 });
+      if (foodSales === null || foodCash === null || cashSalesReceiptTotal === null
+        || (hasCashAtHandTotal && requestedCashAtHandTotal === null)
+        || (!hasCashAtHandTotal && legacyBarCash === null)) {
+        return NextResponse.json({ error: "Enter whole non-negative amounts for food sales, total cash, food allocation and cash receipt totals." }, { status: 400 });
       }
+      const cashAtHandTotal = requestedCashAtHandTotal ?? foodCash! + legacyBarCash!;
+      if (cashAtHandTotal < foodCash!) {
+        return NextResponse.json({ error: "Total cash cannot be less than the amount allocated to Food." }, { status: 400 });
+      }
+      const barCash = cashAtHandTotal - foodCash!;
       if (!Array.isArray(body.cashlessEntries) || body.cashlessEntries.length > 24) {
-        return NextResponse.json({ error: "Add up to 24 cashless totals, grouped by food/bar and payment method." }, { status: 400 });
+        return NextResponse.json({ error: "Add up to 24 current receipts, grouped by Food, Bar or Accommodation and payment method." }, { status: 400 });
       }
-      const cashlessEntries: { department: "food" | "bar"; method: string; methodLabel: string | null; amount: number }[] = [];
+      const cashlessEntries: { department: "food" | "bar" | "accommodation"; method: string; methodLabel: string | null; amount: number }[] = [];
       for (const rawEntry of body.cashlessEntries) {
         if (!rawEntry || typeof rawEntry !== "object") return NextResponse.json({ error: "Each cashless total must be an object." }, { status: 400 });
         const row = rawEntry as Record<string, unknown>;
@@ -367,8 +411,10 @@ export async function POST(request: Request) {
         const method = row.method;
         const entryAmount = amount(row.amount);
         const methodLabel = text(row.methodLabel, 80);
-        if ((department !== "food" && department !== "bar") || !isPaymentMethod(method) || method === CASH_METHOD || entryAmount === null || (method === "other" && methodLabel.length < 2)) {
-          return NextResponse.json({ error: "Each cashless total needs food/bar, a cashless method, a positive whole amount and a name for Other." }, { status: 400 });
+        if ((department !== "food" && department !== "bar" && department !== "accommodation") || !isPaymentMethod(method)
+          || ((department === "food" || department === "bar") && method === CASH_METHOD)
+          || entryAmount === null || (method === "other" && methodLabel.length < 2)) {
+          return NextResponse.json({ error: "Each current receipt needs a valid category, payment method and positive whole amount; Food and Bar entries must be cashless." }, { status: 400 });
         }
         cashlessEntries.push({ department, method, methodLabel: method === "other" ? methodLabel : null, amount: entryAmount });
       }
@@ -378,12 +424,11 @@ export async function POST(request: Request) {
         grouped.set(key, existing ? { ...existing, amount: existing.amount + entry.amount } : { ...entry });
         return grouped;
       }, new Map<string, (typeof cashlessEntries)[number]>()).values()];
-      const allAmounts = [foodSales, barSales, foodCash, barCash, cashSalesReceiptTotal, ...cashlessEntries.map((entry) => entry.amount)];
+      const allAmounts = [foodSales, foodCash, cashAtHandTotal, barCash, cashSalesReceiptTotal, ...cashlessEntries.map((entry) => entry.amount)];
       const cashlessTotal = cashlessEntries.reduce((sum, entry) => sum + entry.amount, 0);
-      if (allAmounts.some((value) => !Number.isSafeInteger(value) || value! > 2_147_483_647)
+      if (allAmounts.some((value) => !Number.isSafeInteger(value) || value > 2_147_483_647)
         || consolidatedEntries.some((entry) => entry.amount > 2_147_483_647)
-        || !Number.isSafeInteger(foodSales! + barSales!)
-        || !Number.isSafeInteger(foodCash! + barCash! + cashlessTotal)) {
+        || !Number.isSafeInteger(foodCash! + barCash + cashlessTotal)) {
         return NextResponse.json({ error: "A shift total is too large." }, { status: 400 });
       }
       const summary = await db.transaction(async (tx) => {
@@ -391,13 +436,45 @@ export async function POST(request: Request) {
           .where(and(eq(hospitalityShiftsTable.id, shiftId), eq(hospitalityShiftsTable.status, "open")))
           .for("update").limit(1);
         if (!shift) throw new Error("SHIFT_NOT_OPEN");
+        const [currentSales, approvedBarExpenses] = await Promise.all([
+          tx.select().from(hospitalitySalesTable)
+            .where(and(eq(hospitalitySalesTable.shiftId, shiftId), eq(hospitalitySalesTable.kind, "credit"))),
+          tx.select({ amount: hospitalityExpensesTable.amount }).from(hospitalityExpensesTable)
+            .where(and(
+              eq(hospitalityExpensesTable.shiftId, shiftId),
+              eq(hospitalityExpensesTable.department, "bar"),
+              or(eq(hospitalityExpensesTable.status, "approved"), eq(hospitalityExpensesTable.status, "emergency")),
+            )),
+        ]);
+        const saleIds = currentSales.map((sale) => sale.id);
+        const [saleItems, payments] = saleIds.length
+          ? await Promise.all([
+            tx.select().from(hospitalitySaleItemsTable).where(inArray(hospitalitySaleItemsTable.saleId, saleIds)),
+            tx.select().from(hospitalityPaymentsTable).where(inArray(hospitalityPaymentsTable.saleId, saleIds)),
+          ])
+          : [[], []];
+        const unpaidBarTotal = currentSales.reduce((sum, sale) => {
+          const barTotal = saleItems.filter((item) => item.saleId === sale.id && item.department === "bar")
+            .reduce((itemSum, item) => itemSum + item.amount, 0);
+          const barPaid = payments.filter((payment) => payment.saleId === sale.id && payment.department === "bar")
+            .reduce((paymentSum, payment) => paymentSum + payment.amount, 0);
+          return sum + outstandingBalance(barTotal, barPaid);
+        }, 0);
+        const barCashless = consolidatedEntries
+          .filter((entry) => entry.department === "bar" && entry.method !== CASH_METHOD)
+          .reduce((sum, entry) => sum + entry.amount, 0);
+        const barExpenseTotal = approvedBarExpenses.reduce((sum, expense) => sum + expense.amount, 0);
+        const barSales = hospitalityBarSalesTotal(barCash, barCashless, barExpenseTotal, unpaidBarTotal);
+        if (![barSales, foodSales! + barSales].every((value) => Number.isSafeInteger(value) && value <= 2_147_483_647)) {
+          throw new Error("SHIFT_TOTAL_TOO_LARGE");
+        }
         const [saved] = await tx.insert(hospitalityShiftSummariesTable).values({
           id: randomUUID(),
           shiftId,
           foodSales: foodSales!,
-          barSales: barSales!,
+          barSales,
           foodCash: foodCash!,
-          barCash: barCash!,
+          barCash,
           cashSalesReceiptTotal: cashSalesReceiptTotal!,
           cashlessEntries: consolidatedEntries,
           updatedById: user.id,
@@ -406,9 +483,9 @@ export async function POST(request: Request) {
           target: hospitalityShiftSummariesTable.shiftId,
           set: {
             foodSales: foodSales!,
-            barSales: barSales!,
+            barSales,
             foodCash: foodCash!,
-            barCash: barCash!,
+            barCash,
             cashSalesReceiptTotal: cashSalesReceiptTotal!,
             cashlessEntries: consolidatedEntries,
             updatedById: user.id,
@@ -420,8 +497,10 @@ export async function POST(request: Request) {
       });
       await audit(request, user, "HOSPITALITY_SHIFT_SUMMARY_SAVED", "hospitality_shift", shiftId, `${label} saved end-of-shift food, bar, cash and cashless totals.`, {
         foodSales,
-        barSales,
-        cashReceived: foodCash! + barCash!,
+        barSales: summary.barSales,
+        cashReceived: cashAtHandTotal,
+        foodCash,
+        barCash,
         cashlessEntries: consolidatedEntries.length,
       });
       return NextResponse.json({ success: true, summary });
@@ -818,6 +897,7 @@ export async function POST(request: Request) {
     if (error instanceof Error) {
       if (error.message === "SHIFT_NOT_OPEN") return NextResponse.json({ error: "That shift is not open. Refresh and choose an open shift." }, { status: 409 });
       if (error.message === "SHIFT_SUMMARY_REQUIRED") return NextResponse.json({ error: "Save the end-of-shift food/bar and payment totals before closing." }, { status: 409 });
+      if (error.message === "SHIFT_TOTAL_TOO_LARGE") return NextResponse.json({ error: "The calculated Bar or daily sales total is too large to save." }, { status: 400 });
       if (error.message === "FAMILY_MEMBER_NOT_FOUND") return NextResponse.json({ error: "That family member is not active in the register." }, { status: 404 });
       if (error.message === "CREDIT_SALE_NOT_FOUND") return NextResponse.json({ error: "The unpaid customer bill was not found." }, { status: 404 });
       if (error.message === "PAYMENT_EXCEEDS_BALANCE") return NextResponse.json({ error: "That payment is greater than the customer's remaining balance." }, { status: 409 });

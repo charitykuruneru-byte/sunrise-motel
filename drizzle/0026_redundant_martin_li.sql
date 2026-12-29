@@ -1,0 +1,1 @@
+ALTER TABLE "hospitality_shifts" ADD COLUMN "duty_staff_label" varchar(160);
