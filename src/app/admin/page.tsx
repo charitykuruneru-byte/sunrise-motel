@@ -549,6 +549,7 @@ export default function AdminPage() {
         if (data.authed) {
           setAuthed(true);
           setSessionUser(data.user ?? null);
+          window.dispatchEvent(new Event("sunrise-admin-session-change"));
           setLoginOpen(false);
         } else {
           setLoginOpen(true);
@@ -631,6 +632,7 @@ export default function AdminPage() {
     await fetch("/api/admin/login", { method: "DELETE" });
     setAuthed(false);
     setSessionUser(null);
+    window.dispatchEvent(new Event("sunrise-admin-session-change"));
     setLoginOpen(true);
     setPassword("");
   };
