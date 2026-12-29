@@ -516,8 +516,7 @@ export function HospitalitySalesConsole({
     await perform({ action: "review-expense", expenseId: expense.id, decision }, `Expense ${decision}.`);
   };
 
-  const closeShift = async (event: FormEvent) => {
-    event.preventDefault();
+  const finalizeShift = async () => {
     if (!openShift) return;
     await perform({
       action: "close-shift",
@@ -527,6 +526,23 @@ export function HospitalitySalesConsole({
       cashBookReceiptTotal: closeForm.cashBookReceiptTotal,
       note: closeForm.note,
     }, "Shift closed. Its declared cash and receipt totals are available for reconciliation.");
+  };
+
+  const closeShift = async (event: FormEvent) => {
+    event.preventDefault();
+    await finalizeShift();
+  };
+
+  const saveShiftChecks = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!openShift) return;
+    await perform({
+      action: "save-shift-checks",
+      shiftId: openShift.id,
+      countedCash: closeForm.countedCash,
+      mraReceiptTotal: closeForm.mraReceiptTotal,
+      cashBookReceiptTotal: closeForm.cashBookReceiptTotal,
+    }, "Declared cash and receipt totals saved. The shift remains open.");
   };
 
   const downloadShiftPdf = async (shift?: Shift) => {
@@ -1609,9 +1625,224 @@ export function HospitalitySalesConsole({
     </>
   );
 
+  const renderDailyBalanceSheet = () => {
+    if (!selectedShift) {
+      return (
+        <>
+          {canWrite && data && data.shifts.length < 2 && renderOpenShift()}
+          <p className="empty-state">Open a shift for this date to start its daily balance sheet.</p>
+        </>
+      );
+    }
+
+    const shift = selectedShift;
+    const unpaid = shift.sales.filter((sale) => sale.kind === "credit" && sale.balanceDue > 0);
+    const foodSales = openShift ? Number(summaryForm.foodSales || 0) : shift.totals.foodSales;
+    const barSales = openShift ? Number(summaryForm.barSales || 0) : shift.totals.barSales;
+    const foodCash = openShift ? Number(summaryForm.foodCash || 0) : shift.totals.foodCash;
+    const barCash = openShift ? Number(summaryForm.barCash || 0) : shift.totals.barCash;
+    const cashlessTotal = openShift
+      ? cashlessRows.reduce((total, row) => total + (Number(row.amount) || 0), 0)
+      : shift.totals.cashlessExpected;
+    const cashAtHand = foodCash + barCash;
+    const grossSales = foodSales + barSales;
+    const familyTotal = shift.totals.familyCharges;
+    const unpaidTotal = unpaid.reduce((total, sale) => total + sale.balanceDue, 0);
+    const approvedExpenses = shift.expenses.filter((expense) => ["approved", "emergency"].includes(expense.status));
+    const expenseTotal = approvedExpenses.reduce((total, expense) => total + expense.amount, 0);
+    const previousBalancePayments = shift.payments.filter((payment) => !shift.sales.some((sale) => sale.id === payment.saleId));
+    const previousCashCollected = previousBalancePayments
+      .filter((payment) => payment.method === "cash")
+      .reduce((total, payment) => total + payment.amount, 0);
+    const previousBalanceCollected = previousBalancePayments.reduce((total, payment) => total + payment.amount, 0);
+    const cashExpenses = approvedExpenses.filter((expense) => expense.method === "cash")
+      .reduce((total, expense) => total + expense.amount, 0);
+    const receiptTotal = openShift
+      ? cashAtHand + cashlessTotal + previousBalanceCollected
+      : shift.totals.receipts;
+    const expectedCash = openShift
+      ? shift.openingCash + cashAtHand + previousCashCollected - cashExpenses
+      : shift.totals.expectedCash;
+    const cashVariance = closeForm.countedCash === ""
+      ? null
+      : Number(closeForm.countedCash) - expectedCash;
+    const cashVarianceLabel = cashVariance === null
+      ? "Not declared"
+      : cashVariance < 0
+        ? `SHORT ${money(Math.abs(cashVariance))}`
+        : cashVariance > 0
+          ? `OVER ${money(cashVariance)}`
+          : "BALANCED";
+    const cashlessAmountFor = (predicate: (row: CashlessDraft) => boolean) =>
+      cashlessRows.filter(predicate).reduce((total, row) => total + (Number(row.amount) || 0), 0);
+    const cashlessLines = [
+      { label: "AIRTEL MONEY AGENT", amount: cashlessAmountFor((row) => row.method === "airtel_money") },
+      { label: "AIRTEL MONEY 0998688332", amount: cashlessAmountFor((row) => row.method === "other" && row.methodLabel.includes("0998688332")) },
+      { label: "NATIONAL BANK VISA", amount: cashlessAmountFor((row) => row.method === "national_bank_pos") },
+      { label: "MO 1006458447", amount: cashlessAmountFor((row) => row.method === "other" && row.methodLabel.includes("1006458447")) },
+      { label: "FCB VISA", amount: cashlessAmountFor((row) => row.method === "card" || row.method === "fcb_transfer") },
+    ];
+    const namedMethods = (row: CashlessDraft) =>
+      row.method === "airtel_money" || row.method === "national_bank_pos" || row.method === "card" || row.method === "fcb_transfer" ||
+      (row.method === "other" && (row.methodLabel.includes("0998688332") || row.methodLabel.includes("1006458447")));
+    const additionalCashless = shift.summary ? cashlessRows.filter((row) => !namedMethods(row)) : [];
+
+    return (
+      <>
+        {renderShiftPicker()}
+        <div className="hospitality-balancing-toolbar">
+          <div>
+            <h2>Daily balance sheet</h2>
+            <p>Enter the shift figures below. Totals update as you type; saved entries remain in the hospitality ledger.</p>
+          </div>
+          <button type="button" className="admin-btn" onClick={() => window.print()}><Printer size={15} /> Print / Save PDF</button>
+        </div>
+        <aside className="hospitality-balancing-guide">
+          <strong>Calculation guide</strong>
+          <span>Cash at hand = food cash + bar cash. Cashless payments and sales totals are added automatically. Expenses include approved or emergency expenses; unpaid totals use remaining customer balances. Cash short/overage follows the existing closeout rule: counted cash minus expected drawer cash.</span>
+        </aside>
+        <article className="hospitality-balancing-sheet daily-balance-sheet" id="hospitality-balancing-sheet">
+          <header className="hospitality-balancing-header">
+            <Image src="/images/sunrise-logo.svg" alt="Sunrise Motel logo" width={58} height={58} />
+            <div><span>Sunrise Motel</span><h2>SUNRISE MOTEL DAILY SALES BALANCES</h2><p>{shift.businessDate} · {shift.shiftCode === "morning" ? "Morning" : "Evening"} shift</p></div>
+            <strong className={`hospitality-balancing-status ${shift.status}`}>{shift.status === "closed" ? "CLOSED" : "IN PROGRESS"}</strong>
+          </header>
+
+          <table className="hospitality-balancing-table daily-balance-table">
+            <colgroup><col style={{ width: "23%" }} /><col style={{ width: "14%" }} /><col style={{ width: "16%" }} /><col style={{ width: "15%" }} /><col style={{ width: "32%" }} /></colgroup>
+            <tbody>
+              <tr><th colSpan={2}>FOOD CASH AT HAND</th><td colSpan={3}>{canWrite && openShift ? <input aria-label="Food cash at hand" type="number" min="0" step="1" value={summaryForm.foodCash} onChange={(event) => setSummaryForm((current) => ({ ...current, foodCash: event.target.value }))} /> : money(foodCash)}</td></tr>
+              <tr><th colSpan={2}>BAR CASH AT HAND</th><td colSpan={3}>{canWrite && openShift ? <input aria-label="Bar cash at hand" type="number" min="0" step="1" value={summaryForm.barCash} onChange={(event) => setSummaryForm((current) => ({ ...current, barCash: event.target.value }))} /> : money(barCash)}</td></tr>
+              <tr className="total"><th colSpan={2}>TOTAL CASH AT HAND</th><td colSpan={3}>{money(cashAtHand)}</td></tr>
+              <tr className="daily-balance-spacer"><td colSpan={5} /></tr>
+              <tr className="daily-balance-section"><th colSpan={5}>CASHLESS PAYMENTS</th></tr>
+              {cashlessLines.map((line) => <tr key={line.label}><th colSpan={2}>{line.label}</th><td colSpan={3}>{money(line.amount)}</td></tr>)}
+              {additionalCashless.map((row, index) => <tr key={`additional-${index}`}><th colSpan={2}>{row.method === "other" ? row.methodLabel || "OTHER PAYMENT" : methodLabel(row.method).toLocaleUpperCase()}</th><td colSpan={3}>{money(Number(row.amount) || 0)}</td></tr>)}
+              <tr className="total"><th colSpan={2}>TOTAL CASH LESS</th><td colSpan={3}>{money(cashlessTotal)}</td></tr>
+              <tr className="daily-balance-spacer"><td colSpan={5} /></tr>
+              <tr className="daily-balance-section"><th colSpan={5}>EXPENSES</th></tr>
+              <tr className="daily-balance-columns"><th colSpan={2}>NAME</th><th>AMOUNT</th><th colSpan={2}>DESCRIPTION</th></tr>
+              {shift.expenses.map((expense) => (
+                <tr key={expense.id}>
+                  <td colSpan={2}>{expense.paidTo ?? expense.spentByLabel ?? expense.requestedByLabel}</td>
+                  <td>{money(expense.amount)}{expense.status === "pending" ? " · PENDING" : ""}</td>
+                  <td colSpan={2}>{expense.description}</td>
+                </tr>
+              ))}
+              {shift.expenses.length === 0 && <tr><td colSpan={5} className="daily-balance-empty">No expenses recorded.</td></tr>}
+              <tr className="total"><th colSpan={2}>TOTAL EXPENSES</th><td colSpan={3}>{money(expenseTotal)}</td></tr>
+              <tr className="daily-balance-spacer"><td colSpan={5} /></tr>
+              <tr className="daily-balance-section"><th colSpan={5}>NOT PAID</th></tr>
+              <tr className="daily-balance-columns"><th colSpan={2}>CUSTOMER NAME</th><th>AMOUNT</th><th colSpan={2}>NUMBER</th></tr>
+              {unpaid.map((sale) => (
+                <tr key={sale.id}>
+                  <td colSpan={2}>{sale.customerName ?? "Customer"}</td>
+                  <td>{money(sale.balanceDue)}</td>
+                  <td colSpan={2}>{sale.customerPhone ?? "No number"}</td>
+                </tr>
+              ))}
+              {unpaid.length === 0 && <tr><td colSpan={5} className="daily-balance-empty">No unpaid customer balances for this shift.</td></tr>}
+              <tr className="total"><th colSpan={2}>TOTAL</th><td colSpan={3}>{money(unpaidTotal)}</td></tr>
+              <tr className="daily-balance-spacer"><td colSpan={5} /></tr>
+              <tr className="daily-balance-section"><th colSpan={5}>TOTAL SALES OF THE DAY</th></tr>
+              <tr><th colSpan={2}>FOOD</th><td colSpan={3}>{money(foodSales)}</td></tr>
+              <tr><th colSpan={2}>BAR</th><td colSpan={3}>{money(barSales)}</td></tr>
+              <tr className="total"><th colSpan={2}>GRAND TOTAL</th><td colSpan={3}>{money(grossSales)}</td></tr>
+              <tr className="daily-balance-spacer"><td colSpan={5} /></tr>
+              <tr><th colSpan={2}>CASH SALE RECEIPTS</th><td colSpan={3}>{money(openShift ? Number(summaryForm.cashSalesReceiptTotal || 0) : shift.totals.cashSalesReceiptTotal ?? 0)}</td></tr>
+              <tr><th colSpan={2}>MRA RECEIPTS</th><td colSpan={3}>{closeForm.mraReceiptTotal === "" ? "Not declared" : money(Number(closeForm.mraReceiptTotal))}</td></tr>
+              <tr className="total"><th colSpan={2}>TOTAL</th><td colSpan={3}>{money(receiptTotal)}</td></tr>
+              <tr><th colSpan={2}>LESS FAMILY</th><td colSpan={3}>{money(familyTotal)}</td></tr>
+              <tr className="total"><th colSpan={2}>TOTAL</th><td colSpan={3}>{money(receiptTotal - familyTotal)}</td></tr>
+              <tr><th colSpan={2}>VS DECLARED</th><td colSpan={3}>{closeForm.cashBookReceiptTotal === "" ? "Cashbook: not declared" : `Cashbook ${money(Number(closeForm.cashBookReceiptTotal))} · Drawer ${closeForm.countedCash === "" ? "not counted" : money(Number(closeForm.countedCash))}`}</td></tr>
+              <tr className="total"><th colSpan={2}>SHORT/OVERAGE</th><td colSpan={3}>{cashVarianceLabel}</td></tr>
+              <tr><th colSpan={2}>BARTENDER NAME:</th><td colSpan={3}>{shift.closedByLabel ?? shift.openedByLabel}</td></tr>
+              <tr><th colSpan={2}>SIGNATURE</th><td colSpan={3} className="daily-balance-signature">&nbsp;</td></tr>
+            </tbody>
+          </table>
+        </article>
+
+        {canWrite && openShift ? (
+          <section className="admin-card daily-balance-entry">
+            <div><h2>Enter or update this sheet</h2><p>These fields save to the selected shift. Cashless entries keep their food/bar department for accurate reporting.</p></div>
+            <form onSubmit={(event) => void saveShiftSummary(event)} className="daily-balance-edit-form">
+              <div className="hospitality-summary-fields">
+                {([
+                  ["foodSales", "Food sales"],
+                  ["barSales", "Bar sales"],
+                  ["foodCash", "Food cash at hand"],
+                  ["barCash", "Bar cash at hand"],
+                  ["cashSalesReceiptTotal", "Cash sale receipts"],
+                ] as const).map(([field, label]) => (
+                  <label key={field}>{label} (MWK)<input required type="number" min="0" step="1" value={summaryForm[field]} onChange={(event) => setSummaryForm((current) => ({ ...current, [field]: event.target.value }))} /></label>
+                ))}
+              </div>
+              <div className="daily-balance-cashless-editor">
+                <h3>Cashless payment entries</h3>
+                {cashlessRows.map((row, index) => (
+                  <div className="hospitality-cashless-row" key={`sheet-${index}`}>
+                    <label>Department<select value={row.department} onChange={(event) => setCashlessRows((current) => current.map((entry, rowIndex) => rowIndex === index ? { ...entry, department: event.target.value as CashlessDraft["department"] } : entry))}><option value="food">Food</option><option value="bar">Bar</option></select></label>
+                    <label>Payment method<select value={row.method} onChange={(event) => setCashlessRows((current) => current.map((entry, rowIndex) => rowIndex === index ? { ...entry, method: event.target.value as CashlessDraft["method"], methodLabel: "" } : entry))}>{METHODS.filter((method) => method.value !== "cash").map((method) => <option key={method.value} value={method.value}>{method.label}</option>)}</select></label>
+                    {row.method === "other" && <label>Account / method name<input required={Boolean(row.amount.trim())} value={row.methodLabel} onChange={(event) => setCashlessRows((current) => current.map((entry, rowIndex) => rowIndex === index ? { ...entry, methodLabel: event.target.value } : entry))} /></label>}
+                    <label>Amount (MWK)<input type="number" min="1" step="1" value={row.amount} onChange={(event) => setCashlessRows((current) => current.map((entry, rowIndex) => rowIndex === index ? { ...entry, amount: event.target.value } : entry))} /></label>
+                    {cashlessRows.length > 1 && <button type="button" className="admin-btn" onClick={() => setCashlessRows((current) => current.filter((_, rowIndex) => rowIndex !== index))}>Remove</button>}
+                  </div>
+                ))}
+                <button type="button" className="admin-btn" onClick={() => setCashlessRows((current) => [...current, emptyCashless()])}><Plus size={14} /> Add cashless entry</button>
+              </div>
+              <button type="submit" className="admin-btn admin-btn-primary" disabled={busy}><CheckCircle2 size={14} /> Save sales and cashless totals</button>
+            </form>
+
+            <div className="daily-balance-checks">
+              <h3>Declared figures</h3>
+              <form onSubmit={(event) => void saveShiftChecks(event)} className="daily-balance-edit-form">
+                <div className="hospitality-summary-fields">
+                  <label>Cash counted / declared (MWK)<input type="number" min="0" step="1" value={closeForm.countedCash} onChange={(event) => setCloseForm((current) => ({ ...current, countedCash: event.target.value }))} /></label>
+                  <label>MRA receipts (MWK)<input type="number" min="0" step="1" value={closeForm.mraReceiptTotal} onChange={(event) => setCloseForm((current) => ({ ...current, mraReceiptTotal: event.target.value }))} /></label>
+                  <label>Cashbook declared (MWK)<input type="number" min="0" step="1" value={closeForm.cashBookReceiptTotal} onChange={(event) => setCloseForm((current) => ({ ...current, cashBookReceiptTotal: event.target.value }))} /></label>
+                </div>
+                <div className="daily-balance-actions">
+                  <button type="submit" className="admin-btn" disabled={busy}>Save declared figures</button>
+                  <button type="button" className="admin-btn admin-btn-primary" disabled={busy || !shift.summary || shift.totals.pendingExpenses > 0} onClick={() => {
+                    if (!closeForm.countedCash.trim()) {
+                      setError("Enter the cash counted in the drawer before closing the shift.");
+                      return;
+                    }
+                    void finalizeShift();
+                  }}>Close shift</button>
+                </div>
+                {shift.totals.pendingExpenses > 0 && <small>Review or reject pending expenses before closing this shift.</small>}
+              </form>
+            </div>
+
+            <div className="daily-balance-add-rows">
+              <h3>Record an expense on this sheet</h3>
+              <form className="daily-balance-inline-form" onSubmit={(event) => void addExpense(event)}>
+                <label>Name / paid to<input value={expenseForm.paidTo} onChange={(event) => setExpenseForm((current) => ({ ...current, paidTo: event.target.value }))} /></label>
+                <label>Amount (MWK)<input required type="number" min="1" step="1" value={expenseForm.amount} onChange={(event) => setExpenseForm((current) => ({ ...current, amount: event.target.value }))} /></label>
+                <label>Description<input required minLength={3} value={expenseForm.description} onChange={(event) => setExpenseForm((current) => ({ ...current, description: event.target.value }))} /></label>
+                <button type="submit" className="admin-btn" disabled={busy}><Plus size={14} /> Add expense</button>
+              </form>
+              <h3>Record an unpaid customer row</h3>
+              <form className="daily-balance-inline-form" onSubmit={(event) => void recordSale(event)}>
+                <label>Customer name<input required value={customerName} onChange={(event) => setCustomerName(event.target.value)} /></label>
+                <label>Customer number<input required value={customerPhone} onChange={(event) => setCustomerPhone(event.target.value)} /></label>
+                <label>Item / description<input required value={items[0]?.itemName ?? ""} onChange={(event) => setItems((current) => current.map((item, index) => index === 0 ? { ...item, itemName: event.target.value } : item))} /></label>
+                <label>Amount (MWK)<input required type="number" min="0" step="1" value={items[0]?.unitPrice ?? ""} onChange={(event) => setItems((current) => current.map((item, index) => index === 0 ? { ...item, unitPrice: event.target.value } : item))} /></label>
+                <button type="submit" className="admin-btn" disabled={busy}><Plus size={14} /> Add unpaid row</button>
+              </form>
+              <small>Unpaid entries require a name, contact number, and item. Existing family and unpaid records stay linked to their original sale.</small>
+            </div>
+          </section>
+        ) : null}
+      </>
+    );
+  };
+
   const pageTitle: Record<string, string> = {
     overview: "Hospitality sales overview",
     shift: "Shift register",
+    sheet: "Daily balance sheet",
     expenses: "Shift expenses",
     unpaid: "Unpaid customer accounts",
     family: "Family account register",
@@ -1641,6 +1872,7 @@ export function HospitalitySalesConsole({
         <>
           {view === "overview" && renderOverview()}
           {view === "shift" && renderShift()}
+          {view === "sheet" && renderDailyBalanceSheet()}
           {view === "expenses" && renderExpenses()}
           {view === "unpaid" && renderUnpaid()}
           {view === "family" && renderFamily()}
@@ -1880,6 +2112,26 @@ export function HospitalitySalesConsole({
         .hospitality-balancing-signatures > div { display: grid; gap: 5px; min-height: 55px; }
         .hospitality-balancing-signatures span, .hospitality-balancing-signatures i { color: #51564b; font-size: 10px; font-style: normal; }
         .hospitality-balancing-signatures > small { grid-column: 1 / -1; color: #74786f; font-size: 9px; }
+        .daily-balance-sheet { gap: 12px; max-width: 860px; margin-inline: auto; }
+        .daily-balance-sheet .hospitality-balancing-header h2 { font-size: clamp(16px, 2vw, 22px); }
+        .daily-balance-table { table-layout: fixed; font-size: 11px; }
+        .daily-balance-table th, .daily-balance-table td { padding: 8px 10px; }
+        .daily-balance-table td { font-variant-numeric: tabular-nums; }
+        .daily-balance-table .daily-balance-section th { background: #e9eee7; color: #263d32; font-size: 11px; letter-spacing: .04em; }
+        .daily-balance-table .daily-balance-columns th { background: #f5f6f2; font-size: 9px; letter-spacing: .05em; }
+        .daily-balance-table .daily-balance-spacer td { height: 10px; padding: 0; border: 0; }
+        .daily-balance-table .daily-balance-empty { color: #777d74; font-style: italic; }
+        .daily-balance-table .daily-balance-signature { height: 30px; border-bottom: 1px solid #6c716a; }
+        .daily-balance-table input { width: 100%; min-width: 90px; padding: 5px 7px; border: 1px solid #ccd5ca; border-radius: 5px; background: #fff; color: #26352b; font: inherit; text-align: right; }
+        .daily-balance-entry { display: grid; gap: 16px; }
+        .daily-balance-entry h2, .daily-balance-entry h3 { margin: 0; color: #263d32; }
+        .daily-balance-edit-form, .daily-balance-cashless-editor, .daily-balance-checks, .daily-balance-add-rows { display: grid; gap: 12px; }
+        .daily-balance-cashless-editor > h3, .daily-balance-checks > h3, .daily-balance-add-rows > h3 { font-size: 13px; }
+        .daily-balance-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+        .daily-balance-inline-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); align-items: end; gap: 9px; }
+        .daily-balance-inline-form label, .daily-balance-edit-form > .hospitality-summary-fields label { display: grid; gap: 5px; color: #48564b; font-size: 11px; font-weight: 650; }
+        .daily-balance-inline-form input, .daily-balance-edit-form input, .daily-balance-edit-form select { min-width: 0; padding: 8px 9px; border: 1px solid #d5dbd2; border-radius: 7px; background: #fff; color: #27382d; }
+        .daily-balance-entry small { color: #69756b; line-height: 1.5; }
         @media (max-width: 720px) {
           .hospitality-balancing-toolbar { align-items: flex-start; flex-direction: column; }
           .hospitality-balancing-toolbar > div:last-child { align-items: stretch; }
@@ -1887,6 +2139,9 @@ export function HospitalitySalesConsole({
           .hospitality-balancing-columns, .hospitality-balancing-cashbook { grid-template-columns: 1fr; }
           .hospitality-balancing-cashbook h3, .hospitality-balancing-cashbook p { grid-column: auto; }
           .hospitality-balancing-cash-reconciliation { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .daily-balance-sheet { padding: 12px; }
+          .daily-balance-table { font-size: 9px; }
+          .daily-balance-table th, .daily-balance-table td { padding: 6px; }
         }
         @media print {
           @page { size: landscape; margin: 10mm; }

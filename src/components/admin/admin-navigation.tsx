@@ -144,6 +144,7 @@ const sectionSubNavigation: Partial<Record<AdminSection, SubNavigationGroup[]>> 
       ],
     },
     { label: "Reconciliation", items: [
+      { id: "sheet", label: "Daily balance sheet" },
       { id: "closeout", label: "Shift closeout" },
       { id: "report", label: "Balancing report" },
       { id: "archive", label: "Report archive" },

@@ -75,6 +75,11 @@ function describeAction(path: string, method: string, body: Record<string, unkno
         confirmLabel: "Close shift",
         alwaysConfirm: true,
       },
+      "save-shift-checks": {
+        title: "Save these declared shift figures?",
+        description: "This saves the cash count, MRA receipts, and cashbook total to the open shift without closing it. The saved figures are included in the audit trail.",
+        confirmLabel: "Save declared figures",
+      },
     };
     return guides[action] ?? {
       title: "Save this hospitality ledger change?",

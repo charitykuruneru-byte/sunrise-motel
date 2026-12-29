@@ -446,6 +446,34 @@ export async function POST(request: Request) {
       return NextResponse.json({ success: true, shift }, { status: 201 });
     }
 
+    if (action === "save-shift-checks") {
+      const shiftId = text(body.shiftId, 36);
+      const countedCash = body.countedCash === "" || body.countedCash === null || body.countedCash === undefined
+        ? null : amount(body.countedCash, true);
+      const mraReceiptTotal = body.mraReceiptTotal === "" || body.mraReceiptTotal === null || body.mraReceiptTotal === undefined
+        ? null : amount(body.mraReceiptTotal, true);
+      const cashBookReceiptTotal = body.cashBookReceiptTotal === "" || body.cashBookReceiptTotal === null || body.cashBookReceiptTotal === undefined
+        ? null : amount(body.cashBookReceiptTotal, true);
+      if ((body.countedCash !== "" && body.countedCash !== null && body.countedCash !== undefined && countedCash === null) ||
+        (body.mraReceiptTotal !== "" && body.mraReceiptTotal !== null && body.mraReceiptTotal !== undefined && mraReceiptTotal === null) ||
+        (body.cashBookReceiptTotal !== "" && body.cashBookReceiptTotal !== null && body.cashBookReceiptTotal !== undefined && cashBookReceiptTotal === null)) {
+        return NextResponse.json({ error: "Enter whole non-negative amounts for cash and any receipt totals provided." }, { status: 400 });
+      }
+      const [shift] = await db.update(hospitalityShiftsTable).set({
+        countedCash,
+        mraReceiptTotal,
+        cashBookReceiptTotal,
+        updatedAt: new Date(),
+      }).where(and(eq(hospitalityShiftsTable.id, shiftId), eq(hospitalityShiftsTable.status, "open"))).returning();
+      if (!shift) throw new Error("SHIFT_NOT_OPEN");
+      await audit(request, user, "HOSPITALITY_SHIFT_CHECKS_SAVED", "hospitality_shift", shiftId, `${label} saved declared cash and receipt totals for the ${shift.shiftCode} shift.`, {
+        countedCash,
+        mraReceiptTotal,
+        cashBookReceiptTotal,
+      });
+      return NextResponse.json({ success: true, shift });
+    }
+
     if (action === "record-sale") {
       const shiftId = text(body.shiftId, 36);
       const kind = text(body.kind, 12);
