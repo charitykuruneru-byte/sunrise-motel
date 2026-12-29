@@ -1,7 +1,7 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
-import { CheckCircle2, Download, Loader2, Mail, Plus, Printer, RefreshCw, ShieldCheck, Wallet } from "lucide-react";
+import { Banknote, Beer, CheckCircle2, CreditCard, Download, Loader2, Mail, Plus, Printer, RefreshCw, ShieldCheck, Utensils, Wallet } from "lucide-react";
 import Image from "next/image";
 import { adminFetch } from "@/lib/admin-action-client";
 import { createBalancingReportPdf, type BalancingPdfReport } from "@/lib/hospitality-report-pdf";
@@ -584,7 +584,7 @@ export function HospitalitySalesConsole({
   );
 
   const renderShiftPicker = () => (
-    <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }} aria-label="Shifts for this date">
+    <div className="hospitality-shift-picker" style={{ display: "flex", flexWrap: "wrap", gap: 8 }} aria-label="Shifts for this date">
       {(data?.shifts ?? []).map((shift) => (
         <button
           type="button"
@@ -741,23 +741,128 @@ export function HospitalitySalesConsole({
 
   const renderOverview = () => (
     <>
-      <section className="admin-dashboard-categories" aria-label="Daily hospitality totals">
-        <div className="admin-stat-category"><div className="admin-stat-category-heading"><Wallet size={15} /><div><strong>Food sales</strong><small>Selected day</small></div></div><strong>{money(dayTotals.food)}</strong></div>
-        <div className="admin-stat-category"><div className="admin-stat-category-heading"><Wallet size={15} /><div><strong>Bar sales</strong><small>Selected day</small></div></div><strong>{money(dayTotals.bar)}</strong></div>
-        <div className="admin-stat-category"><div className="admin-stat-category-heading"><CheckCircle2 size={15} /><div><strong>Receipts collected</strong><small>Cash and cashless</small></div></div><strong>{money(dayTotals.receipts)}</strong></div>
-        <div className="admin-stat-category"><div className="admin-stat-category-heading"><ShieldCheck size={15} /><div><strong>Expenses</strong><small>Approved / emergency</small></div></div><strong>{money(dayTotals.expenses)}</strong></div>
-      </section>
-      <section className="admin-card" style={{ display: "grid", gap: 12 }}>
-        <h2>Daily close overview</h2>
-        <p>Food and bar are reported separately from room invoices. Customer credit and family use are tracked as charges, not cash received.</p>
+      {(() => {
+        const shifts = data?.shifts ?? [];
+        const grossSales = dayTotals.food + dayTotals.bar;
+        const cashReceived = shifts.reduce((total, shift) => total + shift.totals.cashReceived, 0);
+        const cashlessReceived = shifts.reduce((total, shift) => total + shift.totals.cashlessExpected, 0);
+        const collectionTotal = cashReceived + cashlessReceived;
+        const foodShare = grossSales > 0 ? dayTotals.food / grossSales : 0;
+        const circumference = 2 * Math.PI * 48;
+        const shiftMaximum = Math.max(1, ...shifts.map((shift) => shift.totals.foodSales + shift.totals.barSales));
+        const cashShare = collectionTotal > 0 ? cashReceived / collectionTotal : 0;
+        const overviewMetrics = [
+          { label: "Food sales", value: dayTotals.food, detail: "Recorded for this business date", icon: <Utensils size={17} />, tone: "food" },
+          { label: "Bar sales", value: dayTotals.bar, detail: "Recorded for this business date", icon: <Beer size={17} />, tone: "bar" },
+          { label: "Receipts collected", value: dayTotals.receipts, detail: "Cash and cashless received", icon: <CheckCircle2 size={17} />, tone: "receipts" },
+          { label: "Approved expenses", value: dayTotals.expenses, detail: "Approved and emergency expenses", icon: <ShieldCheck size={17} />, tone: "expenses" },
+        ];
+        return (
+          <>
+            <section className="hospitality-overview-metrics" aria-label="Daily hospitality totals">
+              {overviewMetrics.map((metric) => (
+                <article className={`hospitality-overview-metric is-${metric.tone}`} key={metric.label}>
+                  <div className="hospitality-overview-metric-heading">
+                    <span aria-hidden="true">{metric.icon}</span>
+                    <small>{metric.label}</small>
+                  </div>
+                  <strong>{money(metric.value)}</strong>
+                  <p>{metric.detail}</p>
+                </article>
+              ))}
+            </section>
+            <section className="hospitality-overview-charts" aria-label="Daily sales charts">
+              <article className="hospitality-overview-chart hospitality-sales-mix">
+                <div className="hospitality-overview-chart-heading">
+                  <div><span className="hospitality-chart-eyebrow">DAILY BREAKDOWN</span><h2>Sales mix</h2></div>
+                  <span className="hospitality-chart-total">{money(grossSales)}</span>
+                </div>
+                {grossSales > 0 ? (
+                  <div className="hospitality-mix-content" role="img" aria-label={`Sales mix: food ${money(dayTotals.food)}, ${Math.round(foodShare * 100)} percent; bar ${money(dayTotals.bar)}, ${Math.round((1 - foodShare) * 100)} percent.`}>
+                    <div className="hospitality-mix-donut">
+                      <svg viewBox="0 0 120 120" aria-hidden="true">
+                        <circle cx="60" cy="60" r="48" fill="none" stroke="#edf0eb" strokeWidth="13" />
+                        <circle cx="60" cy="60" r="48" fill="none" stroke="#d98b35" strokeWidth="13" strokeDasharray={`${circumference * foodShare} ${circumference}`} transform="rotate(-90 60 60)" />
+                        <circle cx="60" cy="60" r="48" fill="none" stroke="#39745b" strokeWidth="13" strokeDasharray={`${circumference * (1 - foodShare)} ${circumference}`} strokeDashoffset={-circumference * foodShare} transform="rotate(-90 60 60)" />
+                      </svg>
+                      <div><small>Gross sales</small><strong>{Math.round(foodShare * 100)}% food</strong></div>
+                    </div>
+                    <div className="hospitality-mix-legend">
+                      <div><span className="hospitality-chart-swatch is-food" /><span><strong>Food</strong><small>{Math.round(foodShare * 100)}% of sales</small></span><b>{money(dayTotals.food)}</b></div>
+                      <div><span className="hospitality-chart-swatch is-bar" /><span><strong>Bar</strong><small>{Math.round((1 - foodShare) * 100)}% of sales</small></span><b>{money(dayTotals.bar)}</b></div>
+                    </div>
+                  </div>
+                ) : <p className="hospitality-chart-empty">Sales breakdown will appear here when shift totals are entered.</p>}
+              </article>
+              <article className="hospitality-overview-chart hospitality-shift-chart">
+                <div className="hospitality-overview-chart-heading">
+                  <div><span className="hospitality-chart-eyebrow">SHIFT COMPARISON</span><h2>Sales by shift</h2></div>
+                  <div className="hospitality-chart-legend">
+                    <span><i className="is-food" />Food</span><span><i className="is-bar" />Bar</span>
+                  </div>
+                </div>
+                {shifts.length ? (
+                  <div className="hospitality-shift-chart-rows" role="img" aria-label={`Sales by shift. ${shifts.map((shift) => `${shift.shiftCode} shift: food ${money(shift.totals.foodSales)}, bar ${money(shift.totals.barSales)}`).join(". ")}`}>
+                    {shifts.map((shift) => {
+                      const foodWidth = shift.totals.foodSales / shiftMaximum * 100;
+                      const barWidth = shift.totals.barSales / shiftMaximum * 100;
+                      return (
+                        <div className="hospitality-shift-chart-row" key={shift.id}>
+                          <div className="hospitality-shift-chart-label">
+                            <strong>{shift.shiftCode === "morning" ? "Morning" : "Evening"}</strong>
+                            <small>{shift.shiftCode === "morning" ? "06:00–14:00" : "14:00–close"}</small>
+                          </div>
+                          <div className="hospitality-shift-chart-bars" aria-hidden="true">
+                            <span className="is-food" style={{ width: `${foodWidth}%` }} />
+                            <span className="is-bar" style={{ width: `${barWidth}%` }} />
+                          </div>
+                          <strong className="hospitality-shift-chart-total">{money(shift.totals.foodSales + shift.totals.barSales)}</strong>
+                        </div>
+                      );
+                    })}
+                    <div className="hospitality-shift-chart-axis"><span>MWK 0</span><span>{money(shiftMaximum)} max</span></div>
+                  </div>
+                ) : <p className="hospitality-chart-empty">Open a shift to start comparing daily sales.</p>}
+              </article>
+              <article className="hospitality-overview-chart hospitality-collection-chart">
+                <div className="hospitality-overview-chart-heading">
+                  <div><span className="hospitality-chart-eyebrow">PAYMENT CHANNELS</span><h2>Receipts mix</h2></div>
+                  <span className="hospitality-chart-total">{money(collectionTotal)}</span>
+                </div>
+                {collectionTotal > 0 ? (
+                  <div className="hospitality-collection-breakdown" role="img" aria-label={`Receipts mix: cash ${money(cashReceived)}, cashless ${money(cashlessReceived)}.`}>
+                    <div className="hospitality-collection-track" aria-hidden="true">
+                      <span className="is-cash" style={{ width: `${cashShare * 100}%` }} />
+                      <span className="is-cashless" style={{ width: `${(1 - cashShare) * 100}%` }} />
+                    </div>
+                    <div className="hospitality-collection-legend">
+                      <span><i className="is-cash" /><Banknote size={15} />Cash <strong>{money(cashReceived)}</strong></span>
+                      <span><i className="is-cashless" /><CreditCard size={15} />Cashless <strong>{money(cashlessReceived)}</strong></span>
+                    </div>
+                  </div>
+                ) : <p className="hospitality-chart-empty">Payment channel breakdown will appear when receipts are recorded.</p>}
+              </article>
+            </section>
+          </>
+        );
+      })()}
+      <section className="admin-card hospitality-shift-performance">
+        <div className="hospitality-shift-performance-heading">
+          <div><span className="hospitality-chart-eyebrow">OPERATIONS</span><h2>Shift performance</h2><p>Food and bar are separate from room invoices. Credit and family use are charges, not cash received.</p></div>
+        </div>
         {data?.shifts.length ? data.shifts.map((shift) => (
-          <article key={shift.id} style={{ border: "1px solid var(--admin-border, #ddd)", borderRadius: 12, padding: 14, display: "grid", gap: 10 }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
-              <strong>{shift.shiftCode === "morning" ? "Morning · 06:00–14:00" : "Evening · 14:00–close"}</strong>
-              <span>{shift.status === "open" ? "In progress" : `Closed by ${shift.closedByLabel ?? "staff"}`}</span>
+          <article className="hospitality-shift-performance-card" key={shift.id}>
+            <div className="hospitality-shift-performance-title">
+              <div><strong>{shift.shiftCode === "morning" ? "Morning shift" : "Evening shift"}</strong><small>{shift.shiftCode === "morning" ? "06:00–14:00" : "14:00 until close"}</small></div>
+              <span className={`hospitality-shift-status ${shift.status === "open" ? "is-open" : "is-closed"}`}>{shift.status === "open" ? "In progress" : "Closed"}</span>
             </div>
-            {renderTotals(shift)}
-            <button type="button" className="admin-btn" onClick={() => { setSelectedShiftId(shift.id); setCloseForm({ countedCash: shift.countedCash === null ? "" : String(shift.countedCash), mraReceiptTotal: shift.mraReceiptTotal === null ? "" : String(shift.mraReceiptTotal), cashBookReceiptTotal: shift.cashBookReceiptTotal === null ? "" : String(shift.cashBookReceiptTotal), note: shift.note ?? "" }); }}>View shift detail</button>
+            <div className="hospitality-shift-performance-metrics">
+              <div><span>Food</span><strong>{money(shift.totals.foodSales)}</strong></div>
+              <div><span>Bar</span><strong>{money(shift.totals.barSales)}</strong></div>
+              <div><span>Receipts</span><strong>{money(shift.totals.receipts)}</strong></div>
+              <div><span>Expenses</span><strong>{money(shift.totals.totalExpenses)}</strong></div>
+            </div>
+            <button type="button" className="admin-btn" onClick={() => { setSelectedShiftId(shift.id); setCloseForm({ countedCash: shift.countedCash === null ? "" : String(shift.countedCash), mraReceiptTotal: shift.mraReceiptTotal === null ? "" : String(shift.mraReceiptTotal), cashBookReceiptTotal: shift.cashBookReceiptTotal === null ? "" : String(shift.cashBookReceiptTotal), note: shift.note ?? "" }); }}>View shift detail <span aria-hidden="true">→</span></button>
           </article>
         )) : <p>No shifts have been opened for this date.</p>}
       </section>
@@ -933,20 +1038,83 @@ export function HospitalitySalesConsole({
   );
 
   const [archiveReportId, setArchiveReportId] = useState("");
-  const renderArchive = () => (
-    <>
+  const renderArchive = () => {
+    const shifts = data?.shifts ?? [];
+    const recordedDays = shifts.reduce((byDate, shift) => {
+      const current = byDate.get(shift.businessDate) ?? { date: shift.businessDate, food: 0, bar: 0, receipts: 0 };
+      current.food += shift.totals.foodSales;
+      current.bar += shift.totals.barSales;
+      current.receipts += shift.totals.receipts;
+      byDate.set(shift.businessDate, current);
+      return byDate;
+    }, new Map<string, { date: string; food: number; bar: number; receipts: number }>());
+    const daysInMonth = new Date(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0).getDate();
+    const days = Array.from({ length: daysInMonth }, (_, index) => {
+      const date = `${month}-${String(index + 1).padStart(2, "0")}`;
+      return recordedDays.get(date) ?? { date, food: 0, bar: 0, receipts: 0 };
+    });
+    const totals = shifts.reduce((result, shift) => ({
+      food: result.food + shift.totals.foodSales,
+      bar: result.bar + shift.totals.barSales,
+      receipts: result.receipts + shift.totals.receipts,
+      expenses: result.expenses + shift.totals.totalExpenses,
+      closed: result.closed + Number(shift.status === "closed"),
+    }), { food: 0, bar: 0, receipts: 0, expenses: 0, closed: 0 });
+    const gross = totals.food + totals.bar;
+    const maxDaySales = Math.max(1, ...days.map((day) => day.food + day.bar));
+    const points = days.map((day, index) => {
+      const x = days.length < 2 ? 325 : 34 + index * 582 / (days.length - 1);
+      const y = 142 - (day.food + day.bar) / maxDaySales * 112;
+      return { ...day, x, y };
+    });
+    const chartLine = points.map((point) => `${point.x},${point.y}`).join(" ");
+    const archiveMetrics = [
+      { label: "Gross sales", value: gross, tone: "food" },
+      { label: "Receipts collected", value: totals.receipts, tone: "receipts" },
+      { label: "Expenses", value: totals.expenses, tone: "expenses" },
+      { label: "Shifts closed", value: totals.closed, tone: "bar", count: true },
+    ];
+    return (
+      <>
+      <section className="hospitality-archive-summary" aria-label={`${formatBusinessMonth(month)} report summary`}>
+        <div className="hospitality-archive-heading"><span className="hospitality-chart-eyebrow">MONTHLY PERFORMANCE</span><h2>{formatBusinessMonth(month)} at a glance</h2><p>Saved shift totals and receipt activity for the selected month.</p></div>
+        <div className="hospitality-overview-metrics hospitality-archive-metrics">
+          {archiveMetrics.map((metric) => (
+            <article className={`hospitality-overview-metric is-${metric.tone}`} key={metric.label}>
+              <div className="hospitality-overview-metric-heading"><small>{metric.label}</small></div>
+              <strong>{metric.count ? `${metric.value} / ${shifts.length}` : money(metric.value)}</strong>
+              <p>{metric.count ? "Closed shifts / total shifts" : metric.label === "Gross sales" ? `${money(totals.food)} food · ${money(totals.bar)} bar` : "For the selected month"}</p>
+            </article>
+          ))}
+        </div>
+        <article className="hospitality-overview-chart hospitality-month-trend">
+          <div className="hospitality-overview-chart-heading"><div><span className="hospitality-chart-eyebrow">DAILY SALES TREND</span><h2>Gross sales by day</h2></div><span className="hospitality-chart-total">{days.length} {days.length === 1 ? "day" : "days"}</span></div>
+          {recordedDays.size ? (
+            <div className="hospitality-month-trend-chart">
+              <svg viewBox="0 0 650 178" role="img" aria-label={`Daily gross sales trend for ${formatBusinessMonth(month)}. ${days.map((day) => `${formatBusinessDate(day.date)}: ${money(day.food + day.bar)}`).join("; ")}`} preserveAspectRatio="none">
+                {[30, 86, 142].map((y) => <line key={y} x1="30" x2="620" y1={y} y2={y} className="hospitality-trend-gridline" />)}
+                {points.length > 1 && <polyline points={chartLine} className="hospitality-trend-line" />}
+                {points.map((point) => <g key={point.date}><title>{formatBusinessDate(point.date)} · {money(point.food + point.bar)} (Food {money(point.food)}, Bar {money(point.bar)})</title><circle cx={point.x} cy={point.y} r={points.length > 15 ? 2.5 : 4} className="hospitality-trend-point" /></g>)}
+                <text x="30" y="168">{days[0].date.slice(-2)}</text>
+                {days.length > 2 && <text x="325" y="168">{days[Math.floor(days.length / 2)].date.slice(-2)}</text>}
+                {days.length > 1 && <text x="620" y="168" textAnchor="end">{days[days.length - 1].date.slice(-2)}</text>}
+              </svg>
+            </div>
+          ) : <p className="hospitality-chart-empty">No shift totals are saved for this month yet. Select another month or enter shift totals to build the trend.</p>}
+        </article>
+      </section>
       <section className="admin-card" style={{ display: "grid", gap: 12 }}>
         <div>
           <h2>Saved shift reports</h2>
           <p>Reports are stored by business date and shift. Choose a month, then open a saved sheet; demo examples are never included in this archive.</p>
         </div>
-        {data?.shifts.length ? (
+        {shifts.length ? (
           <div className="hospitality-ledger-table-wrap">
             <table className="hospitality-ledger-table">
               <thead><tr><th>Business date</th><th>Shift</th><th>Status</th><th>Food + bar sales</th><th>Receipts</th><th>Cash variance</th><th>Report</th></tr></thead>
-              <tbody>{data.shifts.map((shift) => (
+              <tbody>{shifts.map((shift) => (
                 <tr key={shift.id}>
-                  <td>{shift.businessDate}</td>
+                  <td>{formatBusinessDate(shift.businessDate)}</td>
                   <td>{shift.shiftCode === "morning" ? "Morning · 06:00–14:00" : "Evening · 14:00–close"}</td>
                   <td>{shift.status === "closed" ? "Closed" : "In progress"}</td>
                   <td>{money(shift.totals.grossSales)}</td>
@@ -961,7 +1129,8 @@ export function HospitalitySalesConsole({
       </section>
       {archiveReportId && selectedShift?.id === archiveReportId && renderBalancingReport()}
     </>
-  );
+    );
+  };
 
   const renderCloseout = () => {
     if (!selectedShift) {
@@ -1481,6 +1650,106 @@ export function HospitalitySalesConsole({
         </>
       )}
       <style jsx global>{`
+        .hospitality-sales-console { color: #26352b; }
+        .hospitality-sales-console > .admin-card { gap: 14px; padding: 18px; border: 1px solid #e6e9e1; border-radius: 15px; background: linear-gradient(150deg, #fff, #fcfcfa); box-shadow: 0 7px 22px rgb(34 49 39 / 5%); }
+        .hospitality-sales-console > .admin-card > h2, .hospitality-sales-console > .admin-card > form h2 { margin: 0; color: #263d32; font-size: 17px; letter-spacing: -.02em; }
+        .hospitality-sales-console > .admin-card > p, .hospitality-sales-console > .admin-card > div > p { margin: 0; color: #70796f; font-size: 11px; line-height: 1.55; }
+        .hospitality-sales-console :is(.admin-card, .hospitality-overview-chart, .hospitality-archive-summary, .hospitality-balancing-toolbar, .hospitality-balancing-sheet) :focus-visible { outline: 3px solid rgb(57 116 91 / 35%); outline-offset: 2px; }
+        .hospitality-sales-console input:not([type="checkbox"]):focus, .hospitality-sales-console select:focus { border-color: #568268; box-shadow: 0 0 0 3px rgb(57 116 91 / 12%); outline: 0; }
+        .hospitality-shift-picker { align-items: center; padding: 10px; border: 1px solid #e5e9e1; border-radius: 13px; background: #f9faf7; }
+        .hospitality-shift-picker .admin-btn { min-height: 38px; border-color: #e0e5dc; background: #fff; font-size: 10px; }
+        .hospitality-shift-picker .admin-btn-primary { border-color: #326b53; background: #326b53; color: #fff; }
+        .hospitality-ledger-table-wrap { border-color: #e5e9e1; border-radius: 12px; box-shadow: inset 0 1px 2px rgb(32 54 45 / 3%); }
+        .hospitality-ledger-table th { background: #f3f6f1; color: #405447; }
+        .hospitality-ledger-table tbody tr:nth-child(even) { background: #fcfcfa; }
+        .hospitality-ledger-table tbody tr:hover { background: #f6f8f3; }
+        .hospitality-ledger-table tfoot th { background: #f4f6f0; }
+        .hospitality-overview-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+        .hospitality-overview-metric { position: relative; display: grid; gap: 8px; min-width: 0; padding: 16px; overflow: hidden; border: 1px solid #e6e9e1; border-radius: 15px; background: linear-gradient(145deg, #fff 20%, #fafbf8); box-shadow: 0 7px 20px rgb(34 49 39 / 5%); }
+        .hospitality-overview-metric::after { position: absolute; inset: auto -16px -32px auto; width: 92px; height: 92px; border-radius: 50%; background: var(--metric-tint, #f8f0e5); content: ""; opacity: .68; }
+        .hospitality-overview-metric.is-food { --metric-accent: #b96e20; --metric-tint: #fff0dc; }
+        .hospitality-overview-metric.is-bar { --metric-accent: #326b53; --metric-tint: #e8f2ea; }
+        .hospitality-overview-metric.is-receipts { --metric-accent: #496a8a; --metric-tint: #eaf1f8; }
+        .hospitality-overview-metric.is-expenses { --metric-accent: #9a5c4c; --metric-tint: #f9ece8; }
+        .hospitality-overview-metric-heading { display: flex; align-items: center; gap: 9px; color: var(--metric-accent, #526455); }
+        .hospitality-overview-metric-heading > span { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 10px; background: var(--metric-tint, #f1f3ee); }
+        .hospitality-overview-metric-heading small { color: #5f6b60; font-size: 11px; font-weight: 750; }
+        .hospitality-overview-metric > strong { position: relative; z-index: 1; color: #20382f; font-size: clamp(17px, 2vw, 23px); line-height: 1.15; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+        .hospitality-overview-metric > p { position: relative; z-index: 1; margin: 0; color: #788076; font-size: 10px; line-height: 1.4; }
+        .hospitality-overview-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; gap: 14px; }
+        .hospitality-overview-chart { display: grid; align-content: start; gap: 16px; min-width: 0; padding: 18px; border: 1px solid #e6e9e1; border-radius: 16px; background: linear-gradient(150deg, #fff, #fcfcfa); box-shadow: 0 7px 22px rgb(34 49 39 / 5%); }
+        .hospitality-collection-chart { grid-column: 1 / -1; }
+        .hospitality-overview-chart-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+        .hospitality-chart-eyebrow { color: #a26d31; font-size: 9px; font-weight: 850; letter-spacing: .13em; }
+        .hospitality-overview-chart-heading h2 { margin: 3px 0 0; color: #263d32; font-size: 17px; letter-spacing: -.02em; }
+        .hospitality-chart-total { flex: 0 0 auto; color: #263d32; font-size: 13px; font-weight: 800; font-variant-numeric: tabular-nums; }
+        .hospitality-mix-content { display: flex; align-items: center; justify-content: center; gap: clamp(12px, 3vw, 28px); min-width: 0; }
+        .hospitality-mix-donut { position: relative; flex: 0 0 124px; width: 124px; height: 124px; }
+        .hospitality-mix-donut svg { display: block; width: 100%; height: 100%; }
+        .hospitality-mix-donut circle { stroke-linecap: round; }
+        .hospitality-mix-donut > div { position: absolute; inset: 0; display: grid; align-content: center; justify-items: center; gap: 3px; padding: 0 20px; text-align: center; }
+        .hospitality-mix-donut small { color: #788076; font-size: 9px; }
+        .hospitality-mix-donut strong { color: #263d32; font-size: 11px; white-space: nowrap; }
+        .hospitality-mix-legend { display: grid; gap: 14px; min-width: 0; flex: 1; }
+        .hospitality-mix-legend > div { display: grid; grid-template-columns: 10px minmax(0, 1fr); align-items: start; gap: 0 8px; }
+        .hospitality-chart-swatch { grid-row: span 2; width: 9px; height: 9px; margin-top: 4px; border-radius: 50%; }
+        .hospitality-chart-swatch.is-food, .hospitality-chart-legend i.is-food { background: #d98b35; }
+        .hospitality-chart-swatch.is-bar, .hospitality-chart-legend i.is-bar { background: #39745b; }
+        .hospitality-mix-legend span strong { display: block; color: #314238; font-size: 11px; }
+        .hospitality-mix-legend span small { display: block; margin-top: 2px; color: #81877d; font-size: 9px; }
+        .hospitality-mix-legend b { grid-column: 2; margin-top: 3px; color: #263d32; font-size: 11px; font-variant-numeric: tabular-nums; }
+        .hospitality-chart-empty { margin: 0; padding: 14px; border: 1px dashed #dfe4da; border-radius: 10px; color: #757d73; font-size: 11px; line-height: 1.5; }
+        .hospitality-chart-legend { display: flex; align-items: center; gap: 10px; color: #687368; font-size: 9px; }
+        .hospitality-chart-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+        .hospitality-chart-legend i, .hospitality-collection-legend i { width: 8px; height: 8px; border-radius: 50%; }
+        .hospitality-shift-chart-rows { display: grid; gap: 19px; }
+        .hospitality-shift-chart-row { display: grid; grid-template-columns: 78px minmax(0, 1fr) minmax(62px, auto); align-items: center; gap: 8px; }
+        .hospitality-shift-chart-label strong, .hospitality-shift-chart-label small { display: block; }
+        .hospitality-shift-chart-label strong { color: #38483d; font-size: 10px; }
+        .hospitality-shift-chart-label small { margin-top: 2px; color: #82887e; font-size: 8px; }
+        .hospitality-shift-chart-bars { display: flex; height: 14px; overflow: hidden; border-radius: 20px; background: #f1f2ee; }
+        .hospitality-shift-chart-bars span { min-width: 0; transition: width .25s ease; }
+        .hospitality-shift-chart-bars .is-food { background: linear-gradient(90deg, #dc9a4e, #c47928); }
+        .hospitality-shift-chart-bars .is-bar { background: linear-gradient(90deg, #6e9c7d, #39745b); }
+        .hospitality-shift-chart-total { color: #34443a; font-size: 9px; text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+        .hospitality-shift-chart-axis { display: flex; justify-content: space-between; grid-column: 2 / -1; margin-top: -13px; color: #899087; font-size: 8px; }
+        .hospitality-collection-breakdown { display: grid; gap: 12px; }
+        .hospitality-collection-track { display: flex; height: 16px; overflow: hidden; border-radius: 20px; background: #f1f2ee; }
+        .hospitality-collection-track .is-cash { background: linear-gradient(90deg, #d99a4e, #c47928); }
+        .hospitality-collection-track .is-cashless { background: linear-gradient(90deg, #6e9c7d, #39745b); }
+        .hospitality-collection-legend { display: flex; flex-wrap: wrap; gap: 10px 24px; }
+        .hospitality-collection-legend > span { display: inline-flex; align-items: center; gap: 6px; color: #687368; font-size: 10px; }
+        .hospitality-collection-legend > span > svg { color: #526455; }
+        .hospitality-collection-legend > span strong { margin-left: 3px; color: #2e4035; font-variant-numeric: tabular-nums; }
+        .hospitality-collection-legend i.is-cash { background: #cc812e; }
+        .hospitality-collection-legend i.is-cashless { background: #39745b; }
+        .hospitality-shift-performance { display: grid; gap: 13px; }
+        .hospitality-shift-performance-heading h2 { margin: 3px 0 0; color: #263d32; font-size: 17px; }
+        .hospitality-shift-performance-heading p { margin: 4px 0 0; color: #747d72; font-size: 11px; line-height: 1.5; }
+        .hospitality-shift-performance-card { display: grid; gap: 12px; padding: 15px; border: 1px solid #e5e9e1; border-radius: 13px; background: #fcfcfa; }
+        .hospitality-shift-performance-title { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+        .hospitality-shift-performance-title > div strong, .hospitality-shift-performance-title > div small { display: block; }
+        .hospitality-shift-performance-title > div strong { color: #304137; font-size: 12px; }
+        .hospitality-shift-performance-title > div small { margin-top: 2px; color: #82887e; font-size: 9px; }
+        .hospitality-shift-status { padding: 4px 8px; border: 1px solid #dfe4da; border-radius: 20px; color: #667266; font-size: 9px; font-weight: 750; }
+        .hospitality-shift-status.is-open { border-color: #efdbb9; background: #fff7e9; color: #8a5d19; }
+        .hospitality-shift-status.is-closed { border-color: #c8dfcc; background: #eff8f0; color: #326a3e; }
+        .hospitality-shift-performance-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+        .hospitality-shift-performance-metrics > div { display: grid; gap: 4px; min-width: 0; padding: 9px; border: 1px solid #e9ece6; border-radius: 9px; background: #fff; }
+        .hospitality-shift-performance-metrics span { color: #7a8177; font-size: 9px; }
+        .hospitality-shift-performance-metrics strong { color: #34453a; font-size: 10px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+        .hospitality-shift-performance-card > .admin-btn { justify-self: start; min-height: 34px; font-size: 10px; }
+        .hospitality-archive-summary { display: grid; gap: 14px; padding: 18px; border: 1px solid #e6e9e1; border-radius: 15px; background: linear-gradient(150deg, #fff, #fcfcfa); box-shadow: 0 7px 22px rgb(34 49 39 / 5%); }
+        .hospitality-archive-heading h2 { margin: 3px 0 0; color: #263d32; font-size: 17px; }
+        .hospitality-archive-heading p { margin: 4px 0 0; color: #747d72; font-size: 11px; }
+        .hospitality-archive-metrics { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+        .hospitality-month-trend { grid-column: 1 / -1; }
+        .hospitality-month-trend-chart { min-width: 0; overflow-x: auto; }
+        .hospitality-month-trend-chart svg { display: block; width: 100%; min-width: 390px; height: 170px; overflow: visible; }
+        .hospitality-month-trend-chart text { fill: #879084; font-size: 9px; }
+        .hospitality-trend-gridline { stroke: #edf0ea; stroke-width: 1; }
+        .hospitality-trend-line { fill: none; stroke: #39745b; stroke-linecap: round; stroke-linejoin: round; stroke-width: 3; }
+        .hospitality-trend-point { fill: #fff; stroke: #39745b; stroke-width: 2; }
         .hospitality-sales-console label { display: grid; gap: 5px; color: #4a4b43; font-size: 12px; font-weight: 650; }
         .hospitality-sales-console input:not([type="checkbox"]), .hospitality-sales-console select {
           box-sizing: border-box; width: 100%; min-height: 40px; padding: 9px 10px;
@@ -1547,11 +1816,23 @@ export function HospitalitySalesConsole({
         .closeout-closed-details > div strong { text-align: right; }
         .hospitality-sales-console .admin-success-banner { margin: 0; padding: 11px 14px; border: 1px solid #b9d8bd; border-radius: 9px; background: #eff8ef; color: #24552d; }
         @media (max-width: 720px) {
+          .hospitality-overview-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+          .hospitality-overview-charts { grid-template-columns: 1fr; }
+          .hospitality-collection-chart { grid-column: auto; }
+          .hospitality-shift-performance-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .hospitality-ledger-form-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
           .hospitality-ledger-form-row > label:nth-child(2) { grid-column: span 2; }
           .hospitality-cashless-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
         }
         @media (max-width: 520px) {
+          .hospitality-overview-metrics { gap: 8px; }
+          .hospitality-overview-metric { padding: 12px; }
+          .hospitality-overview-metric > p { font-size: 9px; }
+          .hospitality-overview-chart { padding: 14px; }
+          .hospitality-mix-content { justify-content: space-between; gap: 10px; }
+          .hospitality-mix-donut { flex-basis: 110px; width: 110px; height: 110px; }
+          .hospitality-shift-chart-row { grid-template-columns: 70px minmax(0, 1fr) 58px; gap: 6px; }
+          .hospitality-shift-chart-total { font-size: 8px; }
           .closeout-page-heading { flex-direction: column; }
           .closeout-metric-grid, .closeout-final-fields { grid-template-columns: 1fr; }
           .closeout-submit { width: 100%; justify-content: center; }
