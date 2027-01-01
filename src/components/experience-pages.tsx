@@ -201,7 +201,7 @@ export function GalleryGrid({ limit, showHeading = true }: { limit?: number; sho
         <div className="section-head">
           <span className="eyebrow"><span className="eyebrow-line" /> PICTURES</span>
           <h2>Rooms, courtyard, kitchen & evenings</h2>
-          <p>Room photos are the real Sunrise Motel listing photographs. Food and event pictures are illustrative until the team uploads their own from the manager portal.</p>
+          <p>Browse real photographs of the rooms, outdoor areas and guest spaces at Sunrise Motel.</p>
         </div>
       )}
       <div className="gallery-filter-row">

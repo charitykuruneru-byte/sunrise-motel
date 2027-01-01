@@ -21,7 +21,7 @@
   --hp-cream: #fbf7f0;
   --hp-sand: #f1e8da;
   --hp-gold: #d4a017;
-  --hp-gold-deep: #a8780c;
+  --hp-gold-deep: #8b5e05;
   --hp-moss: #3f5d3a;
   --hp-clay: #b4472f;
   --hp-line: rgba(20, 17, 15, 0.12);
@@ -431,6 +431,77 @@
 .hp-fact strong { display: block; font-size: 15px; font-weight: 700; }
 .hp-fact small { display: block; margin-top: 3px; font-size: 13.5px; line-height: 1.55; color: var(--hp-muted); }
 
+/* --- WELCOME AND ROOM-WALKTHROUGH SECTIONS ------------------------- */
+.hp-welcome { padding-top: 96px; }
+.hp-welcome-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(320px, 0.88fr);
+  gap: 64px;
+  align-items: center;
+}
+.hp-welcome-media {
+  min-height: 520px;
+  border-radius: var(--hp-radius-card);
+  overflow: hidden;
+  background: var(--hp-sand);
+  box-shadow: var(--hp-shadow-2);
+}
+.hp-welcome-media img,
+.hp-welcome-media .safe-image {
+  width: 100%;
+  height: 520px;
+  object-fit: cover;
+}
+.hp-welcome-copy { max-width: 520px; }
+.hp-welcome-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin-top: 28px;
+  font-size: 14px;
+  color: var(--hp-ink);
+}
+.hp-welcome-list span { display: flex; align-items: center; gap: 8px; }
+.hp-welcome-list svg { color: var(--hp-moss); flex: none; }
+.hp-welcome-actions {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex-wrap: wrap;
+  margin-top: 30px;
+}
+.hp-hero-jump--dark {
+  color: var(--hp-ink);
+  border-bottom-color: var(--hp-gold-deep);
+}
+.hp-hero-jump--dark:hover { color: var(--hp-gold-deep); }
+
+.hp-faq-list {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 38px;
+}
+.hp-faq-list details {
+  border: 1px solid var(--hp-line-soft);
+  border-radius: 10px;
+  background: #fff;
+  padding: 18px 20px;
+}
+.hp-faq-list summary {
+  cursor: pointer;
+  font-family: var(--serif);
+  font-size: 18px;
+  line-height: 1.35;
+  color: var(--hp-ink);
+}
+.hp-faq-list details p {
+  margin-top: 12px;
+  font-size: 14px;
+  line-height: 1.65;
+  color: var(--hp-muted);
+}
+
 /* =====================================================================
    SUNRISE IN A MINUTE — the tour, right under the welcome.
    `preload="none"` on the <video> is what makes this cost nothing: the
@@ -680,14 +751,25 @@
 }
 .hp-showcase-dots { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .hp-showcase-dot {
+  display: grid;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+}
+.hp-showcase-dot::before {
+  content: "";
   width: 9px;
   height: 9px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.28);
   transition: background 0.18s ease-out, transform 0.18s ease-out;
 }
-.hp-showcase-dot:hover { background: rgba(255, 255, 255, 0.62); }
-.hp-showcase-dot.is-active { background: var(--hp-gold); transform: scale(1.35); }
+.hp-showcase-dot:hover::before { background: rgba(255, 255, 255, 0.62); }
+.hp-showcase-dot.is-active::before { background: var(--hp-gold); transform: scale(1.35); }
 .hp-showcase-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
 .hp-showcase-honest {
   display: inline-flex;
@@ -931,7 +1013,7 @@
 .hp-root .room-card-structured:hover { transform: translateY(-4px); box-shadow: var(--hp-shadow-2); }
 .hp-root .room-card-structured h3 { font-family: var(--serif); font-weight: 400; font-size: 23px; }
 .hp-root .room-card-structured.card-sold-out .room-photo-header img { filter: grayscale(0.85) brightness(0.82); }
-.hp-root .room-card-structured .feature-pill { background: var(--hp-sand); border-color: transparent; }
+.hp-root .room-card-structured .feature-pill { background: var(--hp-sand); border-color: transparent; color: #6b625a; }
 .hp-root .availability-chip.chip-available { background: rgba(63, 93, 58, 0.92); }
 .hp-root .availability-chip.chip-sold-out { background: rgba(180, 71, 47, 0.92); }
 .hp-root .photo-tag-overlay .badge-chip { background: rgba(212, 160, 23, 0.94); color: var(--hp-ink); }
@@ -1414,6 +1496,7 @@
 /* --- laptop / small desktop --------------------------------------- */
 @media (max-width: 1100px) {
   .hp-ways-grid { grid-template-columns: repeat(2, 1fr); }
+  .hp-welcome-grid { gap: 38px; }
   .hp-promos-grid { grid-template-columns: repeat(2, 1fr); }
   .hp-promo--latest { grid-column: 1 / -1; }
   .hp-promo--latest .hp-promo-media { min-height: 260px; }
@@ -1433,6 +1516,12 @@
   .hp-avail-submit { width: 100%; }
   .hp-facts { padding-top: 52px; }
   .hp-facts-grid { grid-template-columns: 1fr; gap: 20px; }
+  .hp-welcome-grid { grid-template-columns: 1fr; }
+  .hp-welcome-media { min-height: 420px; }
+  .hp-welcome-media img,
+  .hp-welcome-media .safe-image { height: 420px; }
+  .hp-welcome-copy { max-width: none; }
+  .hp-faq-list { grid-template-columns: 1fr; }
   .hp-video { padding-top: 40px; }
   .hp-video-stage { margin-top: 30px; }
   .hp-showcase-stage { aspect-ratio: 4 / 3; }
@@ -1465,6 +1554,13 @@
   .hp-avail-top { flex-direction: column; align-items: flex-start; gap: 10px; }
   .hp-avail-readout { font-size: 12.5px; }
   .hp-ways-grid, .hp-promos-grid, .hp-reviews-grid { grid-template-columns: 1fr; gap: 18px; }
+  .hp-welcome { padding-top: 52px; }
+  .hp-welcome-grid { gap: 28px; }
+  .hp-welcome-media { min-height: 300px; }
+  .hp-welcome-media img,
+  .hp-welcome-media .safe-image { height: 300px; }
+  .hp-welcome-list { grid-template-columns: 1fr; }
+  .hp-welcome-actions { align-items: flex-start; flex-direction: column; }
   .hp-promo--latest { grid-template-columns: 1fr; }
   .hp-promo--latest .hp-promo-media { min-height: 0; aspect-ratio: 16 / 9; }
   .hp-promo--latest .hp-promo-body { padding: 20px 18px 18px; }
@@ -1660,7 +1756,7 @@
   --hp-cream: var(--ivory);
   --hp-sand: var(--ivory-deep);
   --hp-gold: var(--orange);
-  --hp-gold-deep: var(--orange-deep);
+  --hp-gold-deep: #8b5e05;
   --hp-moss: var(--sage);
 }
 

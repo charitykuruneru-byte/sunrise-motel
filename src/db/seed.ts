@@ -1,11 +1,110 @@
 import { db } from "@/db";
 import { galleryImagesTable, menuItemsTable, postsTable, roomTypesTable } from "@/db/schema";
+import { eq } from "drizzle-orm";
 // The pictures are read from the catalogue that `scripts/analyze-media.mjs` writes
 // after LOOKING at every file, and never typed out here again. This list used to be
 // typed by hand, and that is why a Standard room opened on a photograph of a deluxe
 // four-poster, a bar counter and the covered terrace — nothing on the row said which
 // room the picture actually was.
 import { MEDIA, photosOf } from "@/lib/media-catalog";
+
+const NEW_GALLERY_IMAGES = [
+  ...[
+    "2026_12_29_08_28_38_IMG_8354.jpg",
+    "2026_12_29_08_29_03_IMG_8355.jpg",
+    "2026_12_29_08_29_10_IMG_8356.jpg",
+    "2026_12_29_08_29_17_IMG_8357.jpg",
+    "2026_12_29_08_29_24_IMG_8358.jpg",
+    "2026_12_29_08_29_41_IMG_8359.jpg",
+    "2026_12_29_08_29_52_IMG_8360.jpg",
+  ].map((filename, index) => ({
+    id: `gal-new-room1-${index + 1}`, title: `Room 1 — View ${index + 1}`, category: "Rooms",
+    imageUrl: `/media/new/Room 1/${filename}`,
+    altText: `Room 1 at Sunrise Motel: guest-room view ${index + 1}`,
+    caption: "A photograph of Room 1 at Sunrise Motel.",
+  })),
+  ...[
+    "2026_12_29_08_35_03_IMG_8365.jpg",
+    "2026_12_29_08_35_11_IMG_8366.jpg",
+    "2026_12_29_08_35_27_IMG_8367.jpg",
+    "2026_12_29_08_37_04_IMG_8369.jpg",
+    "2026_12_29_08_37_15_IMG_8370.jpg",
+    "2026_12_29_08_37_29_IMG_8371.jpg",
+    "2026_12_29_08_37_40_IMG_8372.jpg",
+    "2026_12_29_08_37_53_IMG_8373.jpg",
+    "2026_12_29_08_38_37_IMG_8374.jpg",
+  ].map((filename, index) => ({
+    id: `gal-new-room2-${index + 1}`, title: `Room 2 — View ${index + 1}`, category: "Rooms",
+    imageUrl: `/media/new/room 2/${filename}`,
+    altText: `Room 2 at Sunrise Motel: guest-room view ${index + 1}`,
+    caption: "A photograph of Room 2 at Sunrise Motel.",
+  })),
+  ...[
+    "2026_12_29_08_41_25_IMG_8378.jpg",
+    "2026_12_29_08_41_40_IMG_8379.jpg",
+    "2026_12_29_08_41_50_IMG_8380.jpg",
+  ].map((filename, index) => ({
+    id: `gal-new-room3-${index + 1}`, title: `Room 3 — View ${index + 1}`, category: "Rooms",
+    imageUrl: `/media/new/room 3/${filename}`,
+    altText: `Room 3 at Sunrise Motel: guest-room view ${index + 1}`,
+    caption: "A photograph of Room 3 at Sunrise Motel.",
+  })),
+  ...[
+    "2026_12_29_08_43_44_IMG_8382.jpg",
+    "2026_12_29_08_43_52_IMG_8383.jpg",
+    "2026_12_29_08_43_57_IMG_8384.jpg",
+    "2026_12_29_08_44_04_IMG_8385.jpg",
+  ].map((filename, index) => ({
+    id: `gal-new-room5-${index + 1}`, title: `Room 5 — View ${index + 1}`, category: "Rooms",
+    imageUrl: `/media/new/room 5/${filename}`,
+    altText: `Room 5 at Sunrise Motel: guest-room view ${index + 1}`,
+    caption: "A photograph of Room 5 at Sunrise Motel.",
+  })),
+  ...[
+    "2026_12_29_08_47_49_IMG_8389.jpg",
+    "2026_12_29_08_47_54_IMG_8390.jpg",
+  ].map((filename, index) => ({
+    id: `gal-new-room9-${index + 1}`, title: `Room 9 — View ${index + 1}`, category: "Rooms",
+    imageUrl: `/media/new/room 9/${filename}`,
+    altText: `Room 9 at Sunrise Motel: guest-room view ${index + 1}`,
+    caption: "A photograph of Room 9 at Sunrise Motel.",
+  })),
+  ...[
+    "2026_12_29_08_49_28_IMG_8393.jpg",
+    "2026_12_29_08_49_32_IMG_8394.jpg",
+    "2026_12_29_08_49_39_IMG_8395.jpg",
+    "2026_12_29_08_50_17_IMG_8396.jpg",
+  ].map((filename, index) => ({
+    id: `gal-new-room10-${index + 1}`, title: `Room 10 — View ${index + 1}`, category: "Rooms",
+    imageUrl: `/media/new/room 10/${filename}`,
+    altText: `Room 10 at Sunrise Motel: guest-room view ${index + 1}`,
+    caption: "A photograph of Room 10 at Sunrise Motel.",
+  })),
+  ...[
+    "2026_12_27_09_59_43_IMG_8285.jpg",
+    "2026_12_27_10_00_05_IMG_8286.jpg",
+    "2026_12_27_10_00_15_IMG_8287.jpg",
+    "2026_12_27_10_00_33_IMG_8288.jpg",
+    "2026_12_27_10_00_39_IMG_8289.jpg",
+    "2026_12_27_10_00_46_IMG_8290.jpg",
+    "2026_12_27_10_01_01_IMG_8291.jpg",
+    "2026_12_27_10_01_14_IMG_8292.jpg",
+    "2026_12_27_10_01_24_IMG_8293.jpg",
+    "2026_12_27_10_01_31_IMG_8294.jpg",
+    "2026_12_27_10_01_47_IMG_8295.jpg",
+  ].map((filename, index) => ({
+    id: `gal-new-property-${index + 1}`,
+    title: index === 1 ? "Covered terrace and garden view" : `Property detail ${index + 1}`,
+    category: index === 1 ? "Property" : "Rooms",
+    imageUrl: `/media/new/rooms and images/${filename}`,
+    altText: index === 1
+      ? "Covered terrace with a timber table, chairs and garden greenery at Sunrise Motel"
+      : `Sunrise Motel property and room photograph ${index + 1}`,
+    caption: index === 1
+      ? "A covered outdoor seating area facing the garden."
+      : "A real photograph from the newly supplied Sunrise Motel image set.",
+  })),
+];
 
 /**
  * Seeds rooms, gallery, menu and posts if the room catalogue is empty.
@@ -15,13 +114,78 @@ import { MEDIA, photosOf } from "@/lib/media-catalog";
 export async function seedDatabaseIfEmpty() {
   try {
     const existingRooms = await db.select().from(roomTypesTable).limit(1);
-    if (existingRooms.length > 0) return;
+    if (existingRooms.length > 0) {
+      const standardImages = [
+        "/media/new/room 2/2026_12_29_08_35_03_IMG_8365.jpg",
+        "/media/new/room 2/2026_12_29_08_35_11_IMG_8366.jpg",
+        "/media/new/room 5/2026_12_29_08_43_44_IMG_8382.jpg",
+        "/media/new/room 5/2026_12_29_08_43_52_IMG_8383.jpg",
+      ];
+      const deluxeImages = [
+        "/media/new/Room 1/2026_12_29_08_28_38_IMG_8354.jpg",
+        "/media/new/Room 1/2026_12_29_08_29_03_IMG_8355.jpg",
+        "/media/new/room 10/2026_12_29_08_49_28_IMG_8393.jpg",
+      ];
+      const twinImages = [
+        "/media/new/room 3/2026_12_29_08_41_25_IMG_8378.jpg",
+        "/media/new/room 3/2026_12_29_08_41_40_IMG_8379.jpg",
+        "/media/new/room 9/2026_12_29_08_47_49_IMG_8389.jpg",
+      ];
+      const additions: Record<string, string[]> = { standard: standardImages, deluxe: deluxeImages, twin: twinImages };
+      const currentRooms = await db.select().from(roomTypesTable);
+      for (const room of currentRooms) {
+        const additionsForRoom = additions[room.id];
+        if (!additionsForRoom) continue;
+        let images: string[] = [];
+        try { images = JSON.parse(room.images || "[]") as string[]; } catch { images = []; }
+        const merged = [...images];
+        for (const src of additionsForRoom) if (!merged.includes(src)) merged.push(src);
+        if (merged.length !== images.length) {
+          await db.update(roomTypesTable).set({ images: JSON.stringify(merged) }).where(eq(roomTypesTable.id, room.id));
+        }
+      }
+
+      const existingGallery = await db.select({ imageUrl: galleryImagesTable.imageUrl }).from(galleryImagesTable);
+      const existingUrls = new Set(existingGallery.map((entry) => entry.imageUrl));
+      const missingRows = NEW_GALLERY_IMAGES
+        .filter((row) => !existingUrls.has(row.imageUrl))
+        .map((row, index) => ({
+          id: row.id,
+          title: row.title,
+          category: row.category,
+          imageUrl: row.imageUrl,
+          altText: row.altText,
+          caption: row.caption,
+          displayOrder: 100 + index,
+        }));
+      if (missingRows.length > 0) await db.insert(galleryImagesTable).values(missingRows);
+      return;
+    }
 
     // The slide set of a room type: its own photographs, then the bathroom, which
     // is the one picture every room here shares.
     const bathroom = MEDIA.building_interior?.find((photo) => photo.src.endsWith("/bathroom.jpg"));
+    const newRoomSlides: Record<string, string[]> = {
+      standard: [
+        "/media/new/room 2/2026_12_29_08_35_03_IMG_8365.jpg",
+        "/media/new/room 2/2026_12_29_08_35_11_IMG_8366.jpg",
+        "/media/new/room 5/2026_12_29_08_43_44_IMG_8382.jpg",
+        "/media/new/room 5/2026_12_29_08_43_52_IMG_8383.jpg",
+      ],
+      deluxe: [
+        "/media/new/Room 1/2026_12_29_08_28_38_IMG_8354.jpg",
+        "/media/new/Room 1/2026_12_29_08_29_03_IMG_8355.jpg",
+        "/media/new/room 10/2026_12_29_08_49_28_IMG_8393.jpg",
+      ],
+      twin: [
+        "/media/new/room 3/2026_12_29_08_41_25_IMG_8378.jpg",
+        "/media/new/room 3/2026_12_29_08_41_40_IMG_8379.jpg",
+        "/media/new/room 9/2026_12_29_08_47_49_IMG_8389.jpg",
+      ],
+    };
     const roomSlides = (roomTypeId: string) => [
       ...photosOf(roomTypeId).map((photo) => photo.src),
+      ...(newRoomSlides[roomTypeId] ?? []),
       ...(bathroom ? [bathroom.src] : []),
     ];
     const shot = (category: string, index: number) => MEDIA[category]?.[index];
@@ -118,6 +282,10 @@ export async function seedDatabaseIfEmpty() {
 
     await db.insert(galleryImagesTable).values([
       ...roomsGallery,
+      ...NEW_GALLERY_IMAGES.map((row, index) => ({
+        ...row,
+        displayOrder: 100 + index,
+      })),
       { id: "gal-10", title: "Welcome Desk", category: "Property", imageUrl: "/images/reception.jpg", altText: "Reception desk with warm lighting", caption: "24-hour front desk — when you are here, you are family", displayOrder: 10 },
       { id: "gal-11", title: "Lounge Lights", category: "Property", imageUrl: "/images/lobby-lights.jpg", altText: "Lounge with warm hanging lights", caption: "Warm evenings in the lounge", displayOrder: 11 },
       { id: "gal-12", title: "Courtyard", category: "Property", imageUrl: "/images/courtyard.jpg", altText: "Outdoor courtyard", caption: "Open-air courtyard for drinks and conversation", displayOrder: 12 },

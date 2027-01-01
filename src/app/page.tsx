@@ -197,6 +197,12 @@ const WAYS = [
   },
 ] as const;
 
+const ROOM_WALKTHROUGH_BY_TYPE: Record<string, { src: string; poster: string; label: string }> = {
+  standard: { src: "/media/new-videos/room-2.mp4", poster: "/media/new-videos/room-2-poster.jpg", label: "Standard room walkthrough" },
+  deluxe: { src: "/media/new-videos/room-1.mp4", poster: "/media/new-videos/room-1-poster.jpg", label: "Deluxe room walkthrough" },
+  twin: { src: "/media/new-videos/room-3.mp4", poster: "/media/new-videos/room-3-poster.jpg", label: "Twin room walkthrough" },
+};
+
 /**
  * THE SHOWCASE — the photographs that came with the four ways, the kitchen, the
  * bar and the workspace, collected in one place so a guest can see what we
@@ -390,7 +396,7 @@ export default function HomePage() {
   // and never a number that did not come out of the book.
   const [tonightFree, setTonightFree] = useState<number | null>(null);
 
-  const [slideshow, setSlideshow] = useState<{ room: RoomData; index: number } | null>(null);
+  const [slideshow, setSlideshow] = useState<{ room: RoomData; index: number; mode: "photos" | "video" } | null>(null);
 
   const [bookingRoom, setBookingRoom] = useState<RoomData | null>(null);
   const [step, setStep] = useState<"form" | "done">("form");
@@ -723,7 +729,11 @@ export default function HomePage() {
   };
 
   const openSlideshow = (room: RoomData) => {
-    setSlideshow({ room, index: 0 });
+    setSlideshow({ room, index: 0, mode: "photos" });
+    lockScroll(true);
+  };
+  const openRoomVideo = (room: RoomData) => {
+    setSlideshow({ room, index: 0, mode: "video" });
     lockScroll(true);
   };
   const closeSlideshow = () => {
@@ -988,6 +998,41 @@ export default function HomePage() {
                   <strong>Secure parking</strong>
                   <small>Gated and guarded, 24 hours</small>
                 </div>
+              </div>
+            </Reveal>
+          </div>
+        </section>
+
+        {/* WELCOME — a real view of the property, followed by plain information
+            about the stay rather than fabricated awards or guest promises. */}
+        <section className="hp-section hp-welcome" aria-labelledby="hp-welcome-heading">
+          <div className="hp-wrap hp-welcome-grid">
+            <Reveal className="hp-welcome-media">
+              <SafeImage
+                src="/media/new/rooms and images/2026_12_27_10_00_05_IMG_8286.jpg"
+                alt="Covered terrace seating overlooking the garden at Sunrise Motel"
+                width={1200}
+                height={900}
+                fallbackLabel="Sunrise Motel terrace"
+              />
+            </Reveal>
+            <Reveal className="hp-welcome-copy">
+              <p className="hp-eyebrow">Welcome to Sunrise Motel</p>
+              <h2 className="hp-h2" id="hp-welcome-heading">A quiet base in the heart of Area 5</h2>
+              <span className="hp-rule" aria-hidden="true" />
+              <p className="hp-sub">
+                Sunrise Motel is a ten-room stay on Mzimba Road, behind Bwasila Secondary School in Lilongwe.
+                The rooms, kitchen and front desk are set up for easy arrivals, local meals and unhurried evenings.
+              </p>
+              <div className="hp-welcome-list">
+                <span><Check size={15} /> Check-in from 14:00</span>
+                <span><Check size={15} /> Check-out by 10:00</span>
+                <span><Check size={15} /> Gated, guarded parking</span>
+                <span><Check size={15} /> Starlink Wi-Fi</span>
+              </div>
+              <div className="hp-welcome-actions">
+                <a className="hp-hero-jump hp-hero-jump--dark" href="#rooms-section">Choose a room <ArrowRight size={15} /></a>
+                <a className="hp-more" href="/gallery">View all photographs <MoveRight size={15} /></a>
               </div>
             </Reveal>
           </div>
@@ -1333,6 +1378,9 @@ export default function HomePage() {
                 <div className="room-features-pills">{room.features.slice(0, 4).map((f) => <span key={f} className="feature-pill"><Check size={12} className="accent-sage" /> {f}</span>)}</div>
                 <div className="room-card-actions">
                   <button className="btn-open-slideshow-secondary" onClick={() => openSlideshow(room)}><Layers size={14} /> View photos</button>
+                  {ROOM_WALKTHROUGH_BY_TYPE[room.id] && (
+                    <button className="btn-open-slideshow-secondary" onClick={() => openRoomVideo(room)}><Play size={14} /> Room walkthrough</button>
+                  )}
                   {room.isSoldOut ? <button className="btn-book-room btn-disabled" disabled>Fully booked</button> : <button className="btn-book-room btn-active-book" onClick={() => openBooking(room)}>Book this room <ArrowRight size={15} /></button>}
                 </div>
               </div>
@@ -1585,6 +1633,38 @@ export default function HomePage() {
         </div>
       </section>
 
+      <section className="hp-section hp-section--tight hp-faq" aria-labelledby="hp-faq-heading">
+        <div className="hp-wrap">
+          <div className="hp-head">
+            <p className="hp-eyebrow">Before you arrive</p>
+            <h2 className="hp-h2" id="hp-faq-heading">Frequently asked questions</h2>
+            <span className="hp-rule" aria-hidden="true" />
+          </div>
+          <div className="hp-faq-list">
+            <details>
+              <summary>What are check-in and check-out times?</summary>
+              <p>Check-in is from 14:00 and check-out is by 10:00. If you are arriving late, include the arrival time in the booking sheet or call the desk.</p>
+            </details>
+            <details>
+              <summary>Is parking available?</summary>
+              <p>Yes. The property provides gated, guarded on-site parking.</p>
+            </details>
+            <details>
+              <summary>How do I pay for a room?</summary>
+              <p>The booking flow can be followed with a reference and phone number. A pro-forma invoice is sent for payment confirmation. Accepted options shown by the motel include cash and available transfer or mobile-money methods.</p>
+            </details>
+            <details>
+              <summary>Can I arrange meals with my stay?</summary>
+              <p>Yes. The kitchen and bar serve during published hours, and breakfast plus late check-out or airport transfer can be selected as optional add-ons inside the booking sheet.</p>
+            </details>
+            <details>
+              <summary>Where is Sunrise Motel located?</summary>
+              <p>Mzimba Road, behind Bwasila Secondary School, Area 5, Lilongwe, Malawi.</p>
+            </details>
+          </div>
+        </div>
+      </section>
+
       {/* FIND US, AND HOW TO PAY — the two questions that decide a booking, answered
           in one place instead of being left to a footer nobody scrolls to. */}
       <section className="hp-section" aria-labelledby="hp-find-heading">
@@ -1816,17 +1896,42 @@ export default function HomePage() {
           <div className="slideshow-modal-card">
             <button className="slideshow-close-btn" onClick={closeSlideshow} aria-label="Close slideshow"><X size={20} /></button>
             <div className="slideshow-top-header">
-              <div><span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> ROOM PHOTOS</span><h2>{slideshow.room.name}</h2></div>
-              <span className="slide-counter">{slideshow.index + 1} of {slideshow.room.images.length}</span>
+              <div>
+                <span className="eyebrow eyebrow-light"><span className="eyebrow-line" /> {slideshow.mode === "video" ? "ROOM WALKTHROUGH" : "ROOM PHOTOS"}</span>
+                <h2>{slideshow.room.name}</h2>
+              </div>
+              {ROOM_WALKTHROUGH_BY_TYPE[slideshow.room.id] && (
+                <div className="slideshow-mode-switch" role="group" aria-label="Choose room media">
+                  <button type="button" className={slideshow.mode === "photos" ? "active" : ""} onClick={() => setSlideshow({ ...slideshow, mode: "photos" })}><Layers size={14} /> Photos</button>
+                  <button type="button" className={slideshow.mode === "video" ? "active" : ""} onClick={() => setSlideshow({ ...slideshow, mode: "video" })}><Play size={14} /> Video</button>
+                </div>
+              )}
             </div>
             <div className="slideshow-viewport">
-              <img src={slideshow.room.images[slideshow.index]} alt={`${slideshow.room.name} photo ${slideshow.index + 1}`} />
-              <button className="slide-nav-btn prev-btn" onClick={() => moveSlide(-1)} aria-label="Previous photo"><ChevronLeft size={24} /></button>
-              <button className="slide-nav-btn next-btn" onClick={() => moveSlide(1)} aria-label="Next photo"><ChevronRight size={24} /></button>
+              {slideshow.mode === "video" ? (
+                <video
+                  className="slideshow-room-video"
+                  controls
+                  preload="metadata"
+                  playsInline
+                  poster={ROOM_WALKTHROUGH_BY_TYPE[slideshow.room.id]?.poster}
+                  aria-label={ROOM_WALKTHROUGH_BY_TYPE[slideshow.room.id]?.label}
+                >
+                  <source src={ROOM_WALKTHROUGH_BY_TYPE[slideshow.room.id]?.src} type="video/mp4" />
+                </video>
+              ) : (
+                <>
+                  <img src={slideshow.room.images[slideshow.index]} alt={`${slideshow.room.name} photo ${slideshow.index + 1}`} />
+                  <button className="slide-nav-btn prev-btn" onClick={() => moveSlide(-1)} aria-label="Previous photo"><ChevronLeft size={24} /></button>
+                  <button className="slide-nav-btn next-btn" onClick={() => moveSlide(1)} aria-label="Next photo"><ChevronRight size={24} /></button>
+                </>
+              )}
             </div>
-            <div className="slideshow-thumbnails-row">
-              {slideshow.room.images.map((img, i) => <button key={img} className={`thumbnail-btn ${i === slideshow.index ? "active" : ""}`} onClick={() => setSlideshow({ ...slideshow, index: i })}><img src={img} alt="" /></button>)}
-            </div>
+            {slideshow.mode === "photos" && (
+              <div className="slideshow-thumbnails-row">
+                {slideshow.room.images.map((img, i) => <button key={img} className={`thumbnail-btn ${i === slideshow.index ? "active" : ""}`} onClick={() => setSlideshow({ ...slideshow, index: i })}><img src={img} alt="" /></button>)}
+              </div>
+            )}
             <div className="slideshow-specs-footer">
               <div className="specs-info"><strong>{formatMoney(slideshow.room.rate)} / night</strong><small>{slideshow.room.bed} · {slideshow.room.sleeps} · {slideshow.room.size} · {slideshow.room.statusText}</small></div>
               {!slideshow.room.isSoldOut && <button className="btn-book-from-slideshow" onClick={() => { const r = slideshow.room; closeSlideshow(); openBooking(r); }}>Book this room <ArrowRight size={15} /></button>}
